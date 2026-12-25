@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Мои задачи",
+    "slug": "my-todo-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "android": {
+      "package": "com.mytodo.firstapp"
+    }
+  }
+}
