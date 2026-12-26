@@ -6,8 +6,20 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "android": {
-      "package": "com.mytodo.firstapp"
+      "package": "com.mytodo.firstapp",
+      "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
     },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "sounds": []
+        }
+      ]
+    ],
     "extra": {
       "eas": {
         "projectId": "2e7d4142-3ba2-4ba4-8eb2-24ea77284a92"
