@@ -132,7 +132,7 @@ export default function NotesSection({ notes, setNotes, theme }) {
     setNoteModalVisible(false);
   };
 
-  const confirmDeleteNote = (noteItem) => {
+    const confirmDeleteNote = (noteItem) => {
     Alert.alert(
       'Удалить заметку?',
       `Вы уверены, что хотите удалить заметку «${noteItem.title}»?`,
@@ -142,12 +142,26 @@ export default function NotesSection({ notes, setNotes, theme }) {
           text: 'Удалить',
           style: 'destructive',
           onPress: () => {
-            setNotes((prev) => prev.filter((n) => n.id !== noteItem.id));
+            Alert.alert(
+              'Подтвердите ещё раз',
+              `Точно удалить заметку «${noteItem.title}» навсегда?`,
+              [
+                { text: 'Нет, оставить', style: 'cancel' },
+                {
+                  text: 'Да, удалить навсегда',
+                  style: 'destructive',
+                  onPress: () => {
+                    setNotes((prev) => prev.filter((n) => n.id !== noteItem.id));
+                  },
+                },
+              ]
+            );
           },
         },
       ]
     );
   };
+
 
   const escapeHtml = (unsafe) =>
     unsafe
