@@ -334,7 +334,7 @@ const styles = StyleSheet.create({
   photoToolbar: { flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 10, gap: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(150,150,150,0.15)' },
   photoToolBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
   photoToolText: { fontSize: 14, fontWeight: '600' },
-  modalScroll: { flex: 1, paddingHorizontal: 20, paddingTop: 16 },
+  modalScroll: { flex: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 },
   modalTitleInput: { fontSize: 22, fontWeight: 'bold', marginBottom: 12 },
   editorImagesScroll: { marginBottom: 16 },
   editorImageWrap: { position: 'relative', marginRight: 12 },
