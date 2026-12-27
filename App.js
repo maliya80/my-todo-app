@@ -15,8 +15,10 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Notifications from 'expo-notifications';
+import NotesSection from './NotesSection';
 
 const STORAGE_KEY = '@my_todo_tasks_v2';
+const NOTES_STORAGE_KEY = '@my_standalone_notes_v1';
 const THEME_KEY = '@my_todo_theme';
 const WEEKDAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 
@@ -36,9 +38,15 @@ Notifications.setNotificationHandler({
 });
 
 export default function App() {
-  const [task, setTask] = useState('');
-  const [tasks, setTasks] = useState([]);
+  const [activeSection, setActiveSection] = useState('tasks');
   const [darkMode, setDarkMode] = useState(false);
+
+  const [task, setTask] = useState('');
+  const [taskNote, setTaskNote] = useState('');
+  const [showTaskNoteInput, setShowTaskNoteInput] = useState(false);
+  const [expandedTaskIds, setExpandedTaskIds] = useState({});
+  const [tasks, setTasks] = useState([]);
+  const [notes, setNotes] = useState([]);
   const [filter, setFilter] = useState('all');
 
   const [date, setDate] = useState(new Date());
@@ -56,8 +64,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    saveTasks(tasks);
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(tasks)).catch(() => {});
   }, [tasks]);
+
+  useEffect(() => {
+    AsyncStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes)).catch(() => {});
+  }, [notes]);
 
   useEffect(() => {
     AsyncStorage.setItem(THEME_KEY, JSON.stringify(darkMode)).catch(() => {});
@@ -72,13 +84,9 @@ export default function App() {
         sound: 'default',
       });
     }
-
     const { status } = await Notifications.requestPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert(
-        'Разрешите уведомления',
-        'Без этого разрешения будильник не сможет напомнить о задаче.'
-      );
+      Alert.alert('Разрешите уведомления', 'Без этого разрешения будильник не сможет напомнить о задаче.');
     }
   };
 
@@ -89,38 +97,41 @@ export default function App() {
         setTasks(JSON.parse(savedTasks));
       } else {
         setTasks([
-          { id: '1', text: 'Сделать первое приложение', completed: true, important: false },
-          { id: '2', text: 'Проверить работу офлайн-будильника', completed: false, important: true },
+          { id: '1', text: 'Сделать первое приложение', note: '', completed: true, important: false },
+          { id: '2', text: 'Проверить работу офлайн-будильника', note: 'Убедиться, что звук срабатывает без интернета.', completed: false, important: true },
+        ]);
+      }
+
+      const savedNotes = await AsyncStorage.getItem(NOTES_STORAGE_KEY);
+      if (savedNotes !== null) {
+        setNotes(JSON.parse(savedNotes));
+      } else {
+        setNotes([
+          {
+            id: 'note-1',
+            title: 'Добро пожаловать в заметки',
+            content: 'Здесь можно записывать идеи, конспекты и списки, а затем экспортировать их в PDF одним нажатием.',
+            updatedAt: new Date().toLocaleDateString('ru-RU'),
+          },
         ]);
       }
 
       const savedTheme = await AsyncStorage.getItem(THEME_KEY);
-      if (savedTheme !== null) {
-        setDarkMode(JSON.parse(savedTheme));
-      }
+      if (savedTheme !== null) setDarkMode(JSON.parse(savedTheme));
     } catch (e) {
       console.error(e);
     }
   };
-
-  const saveTasks = async (newTasks) => {
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newTasks));
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const openDateTimePicker = () => {
-    if (!hasReminder) {
-      setDate(new Date(Date.now() + 60000));
-    }
+    const openDateTimePicker = () => {
+    if (!hasReminder) setDate(new Date(Date.now() + 60000));
     setPickerMode('date');
     setShowPicker(true);
   };
 
   const resetForm = () => {
     setTask('');
+    setTaskNote('');
+    setShowTaskNoteInput(false);
     setHasReminder(false);
     setRepeatType('once');
     setIsImportant(false);
@@ -132,7 +143,6 @@ export default function App() {
       setShowPicker(false);
       return;
     }
-
     const currentDate = selectedDate || date;
     setDate(currentDate);
 
@@ -167,7 +177,6 @@ export default function App() {
       Alert.alert('Неверное время', 'Для разового напоминания выберите время в будущем.');
       return null;
     }
-
     const hour = triggerDate.getHours();
     const minute = triggerDate.getMinutes();
     let trigger;
@@ -215,17 +224,19 @@ export default function App() {
       reminderTimestamp = date.getTime();
     }
 
+    const trimmedNote = taskNote.trim();
+
     if (editingId) {
       setTasks(
         tasks.map((item) =>
           item.id === editingId
-            ? { ...item, text: task.trim(), important: isImportant, reminderText, reminderTimestamp, notificationId, repeatType: hasReminder ? repeatType : null }
+            ? { ...item, text: task.trim(), note: trimmedNote, important: isImportant, reminderText, reminderTimestamp, notificationId, repeatType: hasReminder ? repeatType : null }
             : item
         )
       );
     } else {
       setTasks([
-        { id: Date.now().toString(), text: task.trim(), completed: false, important: isImportant, reminderText, reminderTimestamp, notificationId, repeatType: hasReminder ? repeatType : null },
+        { id: Date.now().toString(), text: task.trim(), note: trimmedNote, completed: false, important: isImportant, reminderText, reminderTimestamp, notificationId, repeatType: hasReminder ? repeatType : null },
         ...tasks,
       ]);
     }
@@ -235,6 +246,8 @@ export default function App() {
   const startEditing = (item) => {
     setEditingId(item.id);
     setTask(item.text);
+    setTaskNote(item.note || '');
+    setShowTaskNoteInput(Boolean(item.note));
     setIsImportant(Boolean(item.important));
     if (item.reminderText) {
       setHasReminder(true);
@@ -261,13 +274,23 @@ export default function App() {
     setTasks(updated);
   };
 
-  const deleteTask = async (id) => {
-    if (editingId === id) resetForm();
-    const target = tasks.find((t) => t.id === id);
-    if (target && target.notificationId) {
-      await Notifications.cancelScheduledNotificationAsync(target.notificationId);
-    }
-    setTasks(tasks.filter((item) => item.id !== id));
+  const toggleTaskExpand = (id) => {
+    setExpandedTaskIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const confirmDeleteTask = (item) => {
+    Alert.alert('Удалить задачу?', `Вы уверены, что хотите удалить «${item.text}»?`, [
+      { text: 'Отмена', style: 'cancel' },
+      {
+        text: 'Удалить',
+        style: 'destructive',
+        onPress: async () => {
+          if (editingId === item.id) resetForm();
+          if (item.notificationId) await Notifications.cancelScheduledNotificationAsync(item.notificationId);
+          setTasks((prev) => prev.filter((t) => t.id !== item.id));
+        },
+      },
+    ]);
   };
 
   const clearCompleted = () => {
@@ -290,7 +313,7 @@ export default function App() {
       },
     ]);
   };
-   const filteredTasks = tasks
+    const filteredTasks = tasks
     .filter((t) => {
       if (filter === 'active') return !t.completed;
       if (filter === 'done') return t.completed;
@@ -300,28 +323,43 @@ export default function App() {
 
   const theme = darkMode ? darkStyles : lightStyles;
 
-  const renderItem = ({ item }) => (
-    <View style={[styles.taskCard, theme.card, item.important && styles.importantCardBorder]}>
-      <TouchableOpacity style={styles.taskTextContainer} onPress={() => toggleTask(item.id)}>
-        <View style={[styles.checkbox, item.completed && styles.checkboxDone]}>
-          {item.completed && <Text style={styles.checkmark}>✓</Text>}
-        </View>
-        <View style={styles.textBlock}>
+  const renderTaskItem = ({ item }) => {
+    const isExpanded = Boolean(expandedTaskIds[item.id]);
+    const hasNote = Boolean(item.note && item.note.trim().length > 0);
+
+    return (
+      <View style={[styles.taskCard, theme.card, item.important && styles.importantCardBorder]}>
+        <TouchableOpacity style={styles.checkboxHitArea} onPress={() => toggleTask(item.id)}>
+          <View style={[styles.checkbox, item.completed && styles.checkboxDone]}>
+            {item.completed && <Text style={styles.checkmark}>✓</Text>}
+          </View>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.textBlock}
+          activeOpacity={0.7}
+          onPress={() => (hasNote ? toggleTaskExpand(item.id) : toggleTask(item.id))}
+        >
           <Text style={[styles.taskText, theme.text, item.completed && styles.taskTextDone]}>
             {item.important ? '🔥 ' : ''}{item.text}
           </Text>
+          {hasNote && (
+            <Text style={[styles.taskNotePreview, theme.subText]} numberOfLines={isExpanded ? undefined : 2}>
+              📝 {item.note}
+            </Text>
+          )}
           {item.reminderText && <Text style={styles.reminderBadge}>⏰ {item.reminderText}</Text>}
-        </View>
-      </TouchableOpacity>
+        </TouchableOpacity>
 
-      <TouchableOpacity style={styles.iconActionBtn} onPress={() => startEditing(item)}>
-        <Text style={styles.editText}>✏️</Text>
-      </TouchableOpacity>
-      <TouchableOpacity style={styles.iconActionBtn} onPress={() => deleteTask(item.id)}>
-        <Text style={styles.deleteText}>✕</Text>
-      </TouchableOpacity>
-    </View>
-  );
+        <TouchableOpacity style={styles.iconActionBtn} onPress={() => startEditing(item)}>
+          <Text style={styles.editText}>✏️</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.iconActionBtn} onPress={() => confirmDeleteTask(item)}>
+          <Text style={styles.deleteText}>✕</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
 
   return (
     <SafeAreaProvider>
@@ -330,9 +368,13 @@ export default function App() {
 
         <View style={styles.headerRow}>
           <View>
-            <Text style={[styles.header, theme.text]}>Мои задачи</Text>
+            <Text style={[styles.header, theme.text]}>
+              {activeSection === 'tasks' ? 'Мои задачи' : 'Мои заметки'}
+            </Text>
             <Text style={[styles.counter, theme.subText]}>
-              Выполнено: {tasks.filter((t) => t.completed).length} из {tasks.length}
+              {activeSection === 'tasks'
+                ? `Выполнено: ${tasks.filter((t) => t.completed).length} из ${tasks.length}`
+                : `Всего заметок: ${notes.length}`}
             </Text>
           </View>
           <TouchableOpacity style={[styles.themeBtn, theme.card]} onPress={() => setDarkMode(!darkMode)}>
@@ -340,111 +382,158 @@ export default function App() {
           </TouchableOpacity>
         </View>
 
-        <View style={styles.filterBar}>
-          <View style={styles.filterTabs}>
-            {[
-              { id: 'all', label: 'Все' },
-              { id: 'active', label: 'Активные' },
-              { id: 'done', label: 'Готовые' },
-            ].map((tab) => (
-              <TouchableOpacity
-                key={tab.id}
-                style={[styles.filterTab, theme.chip, filter === tab.id && styles.filterTabActive]}
-                onPress={() => setFilter(tab.id)}
-              >
-                <Text style={[styles.filterTabText, theme.text, filter === tab.id && styles.filterTabTextActive]}>
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {tasks.some((t) => t.completed) && (
-            <TouchableOpacity onPress={clearCompleted}>
-              <Text style={styles.clearBtnText}>Очистить</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        <FlatList
-          data={filteredTasks}
-          keyExtractor={(item) => item.id}
-          renderItem={renderItem}
-          contentContainerStyle={styles.list}
-          ListEmptyComponent={
-            <Text style={[styles.emptyText, theme.subText]}>
-              {filter === 'all' ? 'Список пуст. Добавьте задачу!' : 'В этом разделе задач нет'}
+        <View style={[styles.sectionSwitcher, theme.chip]}>
+          <TouchableOpacity
+            style={[styles.sectionTab, activeSection === 'tasks' && styles.sectionTabActive]}
+            onPress={() => setActiveSection('tasks')}
+          >
+            <Text style={[styles.sectionTabText, theme.text, activeSection === 'tasks' && styles.sectionTabTextActive]}>
+              ✅ Задачи
             </Text>
-          }
-        />
-
-        {showPicker && (
-          <DateTimePicker value={date} mode={pickerMode} is24Hour={true} display="default" onChange={onDateTimeChange} />
-        )}
-
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.bottomSection, theme.bg]}>
-          {editingId && (
-            <View style={styles.editingBanner}>
-              <Text style={styles.editingBannerText}>✏️ Редактирование задачи</Text>
-              <TouchableOpacity onPress={resetForm}>
-                <Text style={styles.cancelLinkText}>Отмена</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {hasReminder && (
-            <View style={[styles.repeatPanel, theme.card]}>
-              <View style={styles.repeatHeader}>
-                <Text style={styles.repeatInfoText}>⏰ {formatReminderLabel(date, repeatType)}</Text>
-                <TouchableOpacity onPress={() => { setHasReminder(false); setRepeatType('once'); }}>
-                  <Text style={styles.cancelLinkText}>Убрать</Text>
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.repeatOptionsRow}>
-                {REPEAT_OPTIONS.map((opt) => (
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.sectionTab, activeSection === 'notes' && styles.sectionTabActive]}
+            onPress={() => setActiveSection('notes')}
+          >
+            <Text style={[styles.sectionTabText, theme.text, activeSection === 'notes' && styles.sectionTabTextActive]}>
+              📒 Заметки
+            </Text>
+          </TouchableOpacity>
+        </View>
+        {activeSection === 'tasks' ? (
+          <>
+            <View style={styles.filterBar}>
+              <View style={styles.filterTabs}>
+                {[
+                  { id: 'all', label: 'Все' },
+                  { id: 'active', label: 'Активные' },
+                  { id: 'done', label: 'Готовые' },
+                ].map((tab) => (
                   <TouchableOpacity
-                    key={opt.id}
-                    style={[styles.repeatChip, theme.chip, repeatType === opt.id && styles.repeatChipActive]}
-                    onPress={() => setRepeatType(opt.id)}
+                    key={tab.id}
+                    style={[styles.filterTab, theme.chip, filter === tab.id && styles.filterTabActive]}
+                    onPress={() => setFilter(tab.id)}
                   >
-                    <Text style={[styles.repeatChipText, theme.text, repeatType === opt.id && styles.repeatChipTextActive]}>
-                      {opt.label}
+                    <Text style={[styles.filterTabText, theme.text, filter === tab.id && styles.filterTabTextActive]}>
+                      {tab.label}
                     </Text>
                   </TouchableOpacity>
                 ))}
               </View>
-            </View>
-          )}
 
-          <View style={styles.inputWrapper}>
-            <TextInput
-              style={[styles.input, theme.card, theme.text]}
-              placeholder="Что нужно сделать?"
-              placeholderTextColor="#888"
-              value={task}
-              onChangeText={setTask}
-              onSubmitEditing={handleSaveTask}
+              {tasks.some((t) => t.completed) && (
+                <TouchableOpacity onPress={clearCompleted}>
+                  <Text style={styles.clearBtnText}>Очистить</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <FlatList
+              data={filteredTasks}
+              keyExtractor={(item) => item.id}
+              renderItem={renderTaskItem}
+              contentContainerStyle={styles.list}
+              ListEmptyComponent={
+                <Text style={[styles.emptyText, theme.subText]}>
+                  {filter === 'all' ? 'Список пуст. Добавьте задачу!' : 'В этом разделе задач нет'}
+                </Text>
+              }
             />
 
-            <TouchableOpacity style={[styles.actionCircleBtn, theme.chip, isImportant && styles.fireBtnActive]} onPress={() => setIsImportant(!isImportant)}>
-              <Text style={styles.circleBtnIcon}>🔥</Text>
-            </TouchableOpacity>
+            {showPicker && (
+              <DateTimePicker value={date} mode={pickerMode} is24Hour={true} display="default" onChange={onDateTimeChange} />
+            )}
 
-            <TouchableOpacity style={[styles.actionCircleBtn, theme.chip, hasReminder && styles.bellBtnActive]} onPress={openDateTimePicker}>
-              <Text style={styles.circleBtnIcon}>⏰</Text>
-            </TouchableOpacity>
+            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.bottomSection, theme.bg]}>
+              {editingId && (
+                <View style={styles.editingBanner}>
+                  <Text style={styles.editingBannerText}>✏️ Редактирование задачи</Text>
+                  <TouchableOpacity onPress={resetForm}>
+                    <Text style={styles.cancelLinkText}>Отмена</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
-            <TouchableOpacity style={styles.addBtn} onPress={handleSaveTask}>
-              <Text style={styles.addBtnText}>{editingId ? '✓' : '+'}</Text>
-            </TouchableOpacity>
-          </View>
-        </KeyboardAvoidingView>
+              {hasReminder && (
+                <View style={[styles.repeatPanel, theme.card]}>
+                  <View style={styles.repeatHeader}>
+                    <Text style={styles.repeatInfoText}>⏰ {formatReminderLabel(date, repeatType)}</Text>
+                    <TouchableOpacity onPress={() => { setHasReminder(false); setRepeatType('once'); }}>
+                      <Text style={styles.cancelLinkText}>Убрать</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.repeatOptionsRow}>
+                    {REPEAT_OPTIONS.map((opt) => (
+                      <TouchableOpacity
+                        key={opt.id}
+                        style={[styles.repeatChip, theme.chip, repeatType === opt.id && styles.repeatChipActive]}
+                        onPress={() => setRepeatType(opt.id)}
+                      >
+                        <Text style={[styles.repeatChipText, theme.text, repeatType === opt.id && styles.repeatChipTextActive]}>
+                          {opt.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {showTaskNoteInput && (
+                <TextInput
+                  style={[styles.taskNoteInput, theme.card, theme.text]}
+                  placeholder="Заметка или описание к задаче..."
+                  placeholderTextColor="#888"
+                  value={taskNote}
+                  onChangeText={setTaskNote}
+                  multiline
+                />
+              )}
+
+              <View style={styles.inputWrapper}>
+                <TextInput
+                  style={[styles.input, theme.card, theme.text]}
+                  placeholder="Что нужно сделать?"
+                  placeholderTextColor="#888"
+                  value={task}
+                  onChangeText={setTask}
+                  onSubmitEditing={handleSaveTask}
+                />
+
+                <TouchableOpacity
+                  style={[styles.actionCircleBtn, theme.chip, (showTaskNoteInput || taskNote.length > 0) && styles.noteBtnActive]}
+                  onPress={() => setShowTaskNoteInput(!showTaskNoteInput)}
+                >
+                  <Text style={styles.circleBtnIcon}>📝</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.actionCircleBtn, theme.chip, isImportant && styles.fireBtnActive]}
+                  onPress={() => setIsImportant(!isImportant)}
+                >
+                  <Text style={styles.circleBtnIcon}>🔥</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.actionCircleBtn, theme.chip, hasReminder && styles.bellBtnActive]}
+                  onPress={openDateTimePicker}
+                >
+                  <Text style={styles.circleBtnIcon}>⏰</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity style={styles.addBtn} onPress={handleSaveTask}>
+                  <Text style={styles.addBtnText}>{editingId ? '✓' : '+'}</Text>
+                </TouchableOpacity>
+              </View>
+            </KeyboardAvoidingView>
+          </>
+        ) : (
+          <NotesSection notes={notes} setNotes={setNotes} theme={theme} />
+        )}
       </SafeAreaView>
     </SafeAreaProvider>
   );
 }
-
 const lightStyles = StyleSheet.create({
   bg: { backgroundColor: '#F4F6F9' },
   card: { backgroundColor: '#FFFFFF' },
@@ -468,6 +557,11 @@ const styles = StyleSheet.create({
   counter: { fontSize: 14, marginTop: 2 },
   themeBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', elevation: 2 },
   themeBtnText: { fontSize: 18 },
+  sectionSwitcher: { flexDirection: 'row', marginHorizontal: 20, marginTop: 12, borderRadius: 14, padding: 4 },
+  sectionTab: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
+  sectionTabActive: { backgroundColor: '#4A90E2' },
+  sectionTabText: { fontSize: 14, fontWeight: '600' },
+  sectionTabTextActive: { color: '#FFFFFF' },
   filterBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, marginVertical: 12 },
   filterTabs: { flexDirection: 'row', gap: 8 },
   filterTab: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16 },
@@ -475,16 +569,17 @@ const styles = StyleSheet.create({
   filterTabText: { fontSize: 13, fontWeight: '500' },
   filterTabTextActive: { color: '#FFFFFF', fontWeight: '600' },
   clearBtnText: { fontSize: 13, color: '#FF5252', fontWeight: '600' },
-  list: { paddingHorizontal: 20, paddingBottom: 16 },
+  list: { paddingHorizontal: 20, paddingBottom: 80, paddingTop: 4 },
   taskCard: { flexDirection: 'row', alignItems: 'center', padding: 14, borderRadius: 12, marginBottom: 10, elevation: 2, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 5 },
   importantCardBorder: { borderLeftWidth: 4, borderLeftColor: '#FF5252' },
-  taskTextContainer: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  checkbox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: '#4A90E2', marginRight: 12, alignItems: 'center', justifyContent: 'center' },
+  checkboxHitArea: { paddingRight: 12, justifyContent: 'center' },
+  checkbox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: '#4A90E2', alignItems: 'center', justifyContent: 'center' },
   checkboxDone: { backgroundColor: '#4A90E2' },
   checkmark: { color: '#FFF', fontWeight: 'bold', fontSize: 14 },
   textBlock: { flex: 1 },
   taskText: { fontSize: 16 },
   taskTextDone: { textDecorationLine: 'line-through', color: '#888' },
+  taskNotePreview: { fontSize: 13, marginTop: 4, lineHeight: 18 },
   reminderBadge: { fontSize: 12, color: '#4A90E2', marginTop: 4, fontWeight: '600' },
   iconActionBtn: { padding: 6, marginLeft: 4 },
   editText: { fontSize: 15 },
@@ -496,18 +591,26 @@ const styles = StyleSheet.create({
   repeatPanel: { borderRadius: 14, padding: 10, marginBottom: 8, elevation: 2 },
   repeatHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   repeatInfoText: { fontSize: 13, fontWeight: '600', color: '#4A90E2' },
-  cancelLinkText: { fontSize: 13, color: '#FF5252', fontWeight: '600' },
+  cancelLinkText: { fontSize: 14, color: '#FF5252', fontWeight: '600' },
   repeatOptionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   repeatChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16 },
   repeatChipActive: { backgroundColor: '#4A90E2' },
   repeatChipText: { fontSize: 12, fontWeight: '500' },
-    repeatChipTextActive: { color: '#FFFFFF', fontWeight: '600' },
+  repeatChipTextActive: { color: '#FFFFFF', fontWeight: '600' },
+  taskNoteInput: { borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, marginBottom: 8, maxHeight: 90, elevation: 2 },
   inputWrapper: { flexDirection: 'row', alignItems: 'center' },
   input: { flex: 1, paddingHorizontal: 14, paddingVertical: 11, borderRadius: 24, fontSize: 15, elevation: 3 },
-  actionCircleBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', marginLeft: 6, elevation: 2 },
+  actionCircleBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginLeft: 5, elevation: 2 },
+  noteBtnActive: { backgroundColor: '#BBDEFB' },
   fireBtnActive: { backgroundColor: '#FFCDD2' },
   bellBtnActive: { backgroundColor: '#FFD54F' },
-  circleBtnIcon: { fontSize: 18 },
-  addBtn: { width: 44, height: 44, backgroundColor: '#4A90E2', borderRadius: 22, alignItems: 'center', justifyContent: 'center', marginLeft: 6, elevation: 3 },
+  circleBtnIcon: { fontSize: 16 },
+  addBtn: { width: 42, height: 42, backgroundColor: '#4A90E2', borderRadius: 21, alignItems: 'center', justifyContent: 'center', marginLeft: 5, elevation: 3 },
   addBtnText: { color: '#FFF', fontSize: 24, lineHeight: 26 },
 });
+
+
+
+
+        
+  
