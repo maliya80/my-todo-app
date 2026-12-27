@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -12,6 +12,7 @@ import {
   ScrollView,
   Platform,
   Image,
+  Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Print from 'expo-print';
@@ -20,11 +21,27 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
 
 export default function NotesSection({ notes, setNotes, theme }) {
+  const [searchQuery, setSearchQuery] = useState('');
   const [noteModalVisible, setNoteModalVisible] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
   const [noteImages, setNoteImages] = useState([]);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const scrollViewRef = useRef(null);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardHeight(e.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const openNoteEditor = (noteItem = null) => {
     if (noteItem) {
@@ -80,7 +97,12 @@ export default function NotesSection({ notes, setNotes, theme }) {
     setNoteImages((prev) => prev.filter((_, index) => index !== indexToRemove));
   };
 
-  const saveStandaloneNote = () => {
+  const togglePinNote = (noteId) => {
+    setNotes((prev) =>
+      prev.map((n) => (n.id === noteId ? { ...n, pinned: !n.pinned } : n))
+    );
+  };
+    const saveStandaloneNote = () => {
     const title = noteTitle.trim() || 'Без названия';
     const content = noteBody.trim();
 
@@ -103,13 +125,14 @@ export default function NotesSection({ notes, setNotes, theme }) {
       );
     } else {
       setNotes((prev) => [
-        { id: Date.now().toString(), title, content, images: noteImages, updatedAt: nowDate },
+        { id: Date.now().toString(), title, content, images: noteImages, pinned: false, updatedAt: nowDate },
         ...prev,
       ]);
     }
     setNoteModalVisible(false);
   };
-    const confirmDeleteNote = (noteItem) => {
+
+  const confirmDeleteNote = (noteItem) => {
     Alert.alert(
       'Удалить заметку?',
       `Вы уверены, что хотите удалить заметку «${noteItem.title}»?`,
@@ -191,18 +214,31 @@ export default function NotesSection({ notes, setNotes, theme }) {
       Alert.alert('Ошибка', 'Не удалось создать PDF-файл.');
     }
   };
+    const filteredNotes = notes
+    .filter((n) => {
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.toLowerCase();
+      return (
+        (n.title && n.title.toLowerCase().includes(q)) ||
+        (n.content && n.content.toLowerCase().includes(q))
+      );
+    })
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 
   const renderNoteItem = ({ item }) => (
     <TouchableOpacity
-      style={[styles.noteCard, theme.card]}
+      style={[styles.noteCard, theme.card, item.pinned && styles.pinnedNoteCard]}
       activeOpacity={0.8}
       onPress={() => openNoteEditor(item)}
     >
       <View style={styles.noteCardHeader}>
         <Text style={[styles.noteTitle, theme.text]} numberOfLines={1}>
-          {item.title}
+          {item.pinned ? '📌 ' : ''}{item.title}
         </Text>
         <View style={styles.noteActions}>
+          <TouchableOpacity style={styles.iconActionBtn} onPress={() => togglePinNote(item.id)}>
+            <Text style={[styles.pinIcon, !item.pinned && styles.pinIconInactive]}>📌</Text>
+          </TouchableOpacity>
           <TouchableOpacity style={styles.pdfBtn} onPress={() => exportNoteToPDF(item)}>
             <Text style={styles.pdfBtnText}>PDF</Text>
           </TouchableOpacity>
@@ -229,16 +265,33 @@ export default function NotesSection({ notes, setNotes, theme }) {
       <Text style={[styles.noteDateText, theme.subText]}>{item.updatedAt}</Text>
     </TouchableOpacity>
   );
+
   return (
     <View style={styles.notesContainer}>
+      <View style={[styles.searchBox, theme.card]}>
+        <Text style={styles.searchIcon}>🔍</Text>
+        <TextInput
+          style={[styles.searchInput, theme.text]}
+          placeholder="Поиск по заметкам..."
+          placeholderTextColor="#888"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+        />
+        {searchQuery.length > 0 && (
+          <TouchableOpacity onPress={() => setSearchQuery('')}>
+            <Text style={styles.clearSearchText}>✕</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
       <FlatList
-        data={notes}
+        data={filteredNotes}
         keyExtractor={(item) => item.id}
         renderItem={renderNoteItem}
         contentContainerStyle={styles.list}
         ListEmptyComponent={
           <Text style={[styles.emptyText, theme.subText]}>
-            Заметок пока нет. Нажмите «+ Новая заметка»!
+            {searchQuery.trim() ? 'Ничего не найдено' : 'Заметок пока нет. Нажмите «+ Новая заметка»!'}
           </Text>
         }
       />
@@ -270,7 +323,13 @@ export default function NotesSection({ notes, setNotes, theme }) {
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={styles.modalScroll} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            ref={scrollViewRef}
+            style={styles.modalScroll}
+            contentContainerStyle={{ paddingBottom: keyboardHeight + 50 }}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
+          >
             <TextInput
               style={[styles.modalTitleInput, theme.text]}
               placeholder="Заголовок заметки"
@@ -307,17 +366,23 @@ export default function NotesSection({ notes, setNotes, theme }) {
     </View>
   );
 }
-
 const styles = StyleSheet.create({
   notesContainer: { flex: 1, marginTop: 12 },
+  searchBox: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 20, marginBottom: 10, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, elevation: 2 },
+  searchIcon: { fontSize: 15, marginRight: 8 },
+  searchInput: { flex: 1, fontSize: 15, paddingVertical: 2 },
+  clearSearchText: { fontSize: 16, color: '#888', paddingLeft: 8, fontWeight: 'bold' },
   list: { paddingHorizontal: 20, paddingBottom: 80, paddingTop: 4 },
   noteCard: { padding: 16, borderRadius: 14, marginBottom: 12, elevation: 2, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 5 },
+  pinnedNoteCard: { borderLeftWidth: 4, borderLeftColor: '#4A90E2' },
   noteCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   noteTitle: { fontSize: 17, fontWeight: '700', flex: 1, marginRight: 8 },
   noteActions: { flexDirection: 'row', alignItems: 'center' },
-  pdfBtn: { backgroundColor: '#4A90E2', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, marginRight: 6 },
+  pinIcon: { fontSize: 15 },
+  pinIconInactive: { opacity: 0.35 },
+  pdfBtn: { backgroundColor: '#4A90E2', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, marginHorizontal: 6 },
   pdfBtnText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
-  iconActionBtn: { padding: 6, marginLeft: 4 },
+  iconActionBtn: { padding: 4 },
   deleteText: { color: '#FF5252', fontSize: 17, fontWeight: 'bold' },
   notePreviewText: { fontSize: 14, lineHeight: 20, marginBottom: 8 },
   cardThumbScroll: { marginBottom: 8 },
@@ -334,7 +399,7 @@ const styles = StyleSheet.create({
   photoToolbar: { flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 10, gap: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(150,150,150,0.15)' },
   photoToolBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
   photoToolText: { fontSize: 14, fontWeight: '600' },
-  modalScroll: { flex: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 },
+  modalScroll: { flex: 1, paddingHorizontal: 20, paddingTop: 16 },
   modalTitleInput: { fontSize: 22, fontWeight: 'bold', marginBottom: 12 },
   editorImagesScroll: { marginBottom: 16 },
   editorImageWrap: { position: 'relative', marginRight: 12 },
@@ -343,8 +408,3 @@ const styles = StyleSheet.create({
   removeImgText: { color: '#FFF', fontSize: 12, fontWeight: 'bold' },
   modalBodyInput: { fontSize: 16, lineHeight: 24, minHeight: 250 },
 });
-
-
-
-  
-  
