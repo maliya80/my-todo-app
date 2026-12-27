@@ -377,16 +377,29 @@ export default function App() {
     setExpandedTaskIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const confirmDeleteTask = (item) => {
+    const confirmDeleteTask = (item) => {
     Alert.alert('Удалить задачу?', `Вы уверены, что хотите удалить «${item.text}»?`, [
       { text: 'Отмена', style: 'cancel' },
       {
         text: 'Удалить',
         style: 'destructive',
-        onPress: async () => {
-          if (editingId === item.id) resetForm();
-          if (item.notificationId) await Notifications.cancelScheduledNotificationAsync(item.notificationId);
-          setTasks((prev) => prev.filter((t) => t.id !== item.id));
+        onPress: () => {
+          Alert.alert(
+            'Подтвердите ещё раз',
+            `Точно удалить задачу «${item.text}» навсегда?`,
+            [
+              { text: 'Нет, оставить', style: 'cancel' },
+              {
+                text: 'Да, удалить навсегда',
+                style: 'destructive',
+                onPress: async () => {
+                  if (editingId === item.id) resetForm();
+                  if (item.notificationId) await Notifications.cancelScheduledNotificationAsync(item.notificationId);
+                  setTasks((prev) => prev.filter((t) => t.id !== item.id));
+                },
+              },
+            ]
+          );
         },
       },
     ]);
