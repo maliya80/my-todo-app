@@ -444,7 +444,7 @@ export default function App() {
               <DateTimePicker value={date} mode={pickerMode} is24Hour={true} display="default" onChange={onDateTimeChange} />
             )}
 
-            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.bottomSection, theme.bg]}>
+            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[styles.bottomSection, theme.bg]}>
               {editingId && (
                 <View style={styles.editingBanner}>
                   <Text style={styles.editingBannerText}>✏️ Редактирование задачи</Text>
