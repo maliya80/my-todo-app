@@ -162,7 +162,6 @@ export default function NotesSection({ notes, setNotes, theme }) {
     );
   };
 
-
   const escapeHtml = (unsafe) =>
     unsafe
       .replace(/&/g, '&amp;')
