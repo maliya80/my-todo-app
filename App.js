@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -14,6 +14,7 @@ import {
   Keyboard,
   BackHandler,
 } from 'react-native';
+
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -76,10 +77,14 @@ export default function App() {
 
   const [showPicker, setShowPicker] = useState(false);
   const [pickerMode, setPickerMode] = useState('date');
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+    const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   useEffect(() => {
     setupNotifications();
+    loadData();
+    // ... (весь этот useEffect и 4 useEffect с AsyncStorage)
+  }, [darkMode]);
+
     loadData();
 
     const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
@@ -110,19 +115,84 @@ export default function App() {
 
   useEffect(() => {
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(tasks)).catch(() => {});
-  }, [tasks]);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const isExitDialogOpen = useRef(false);
 
   useEffect(() => {
+    setupNotifications();
+    loadData();
+
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardHeight(e.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+
+    const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isExitDialogOpen.current) return true;
+      isExitDialogOpen.current = true;
+
+      Alert.alert(
+        'Выход из приложения',
+        'Вы уверены, что хотите выйти из приложения?',
+        [
+          {
+            text: 'Остаться',
+            style: 'cancel',
+            onPress: () => {
+              isExitDialogOpen.current = false;
+            },
+          },
+          {
+            text: 'Выйти',
+            style: 'destructive',
+            onPress: () => {
+              isExitDialogOpen.current = false;
+              setTimeout(() => {
+                BackHandler.exitApp();
+              }, 150);
+            },
+          },
+        ],
+        {
+          cancelable: true,
+          onDismiss: () => {
+            isExitDialogOpen.current = false;
+          },
+        }
+      );
+      return true;
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+      backSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isDataLoaded) return;
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(tasks)).catch(() => {});
+  }, [tasks, isDataLoaded]);
+
+  useEffect(() => {
+    if (!isDataLoaded) return;
     AsyncStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes)).catch(() => {});
-  }, [notes]);
+  }, [notes, isDataLoaded]);
 
   useEffect(() => {
+    if (!isDataLoaded) return;
     AsyncStorage.setItem(CATEGORIES_KEY, JSON.stringify(categories)).catch(() => {});
-  }, [categories]);
+  }, [categories, isDataLoaded]);
 
   useEffect(() => {
+    if (!isDataLoaded) return;
     AsyncStorage.setItem(THEME_KEY, JSON.stringify(darkMode)).catch(() => {});
-  }, [darkMode]);
+  }, [darkMode, isDataLoaded]);
+
     const setupNotifications = async () => {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('todo-alarms', {
@@ -144,10 +214,7 @@ export default function App() {
       if (savedTasks !== null) {
         setTasks(JSON.parse(savedTasks));
       } else {
-        setTasks([
-          { id: '1', text: 'Сделать первое приложение', note: '', categoryId: 'study', completed: true, important: false },
-          { id: '2', text: 'Проверить работу офлайн-будильника', note: 'Убедиться, что звук срабатывает без интернета.', categoryId: 'personal', completed: false, important: true },
-        ]);
+                setTasks([]);
       }
 
       const savedNotes = await AsyncStorage.getItem(NOTES_STORAGE_KEY);
@@ -173,8 +240,10 @@ export default function App() {
 
       const savedTheme = await AsyncStorage.getItem(THEME_KEY);
       if (savedTheme !== null) setDarkMode(JSON.parse(savedTheme));
-    } catch (e) {
+        } catch (e) {
       console.error(e);
+    } finally {
+      setIsDataLoaded(true);
     }
   };
 
