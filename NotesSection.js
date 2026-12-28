@@ -242,7 +242,7 @@ export default function NotesSection({ notes, setNotes, theme }) {
       return null;
     }
 
-    const offsets = isRepeat3x ? [0, 5 * 60 * 1000, 10 * 60 * 1000] :;
+    const offsets = isRepeat3x ? [0, 5 * 60 * 1000, 10 * 60 * 1000] : new Array(1).fill(0);
     const scheduledIds = [];
 
     try {
