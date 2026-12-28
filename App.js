@@ -77,44 +77,6 @@ export default function App() {
 
   const [showPicker, setShowPicker] = useState(false);
   const [pickerMode, setPickerMode] = useState('date');
-    const [keyboardHeight, setKeyboardHeight] = useState(0);
-
-  useEffect(() => {
-    setupNotifications();
-    loadData();
-    // ... (весь этот useEffect и 4 useEffect с AsyncStorage)
-  }, [darkMode]);
-
-    loadData();
-
-    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
-      setKeyboardHeight(e.endCoordinates.height);
-    });
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
-      setKeyboardHeight(0);
-    });
-
-    const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
-      Alert.alert(
-        'Выход из приложения',
-        'Вы уверены, что хотите выйти из приложения?',
-        [
-          { text: 'Остаться', style: 'cancel' },
-          { text: 'Выйти', style: 'destructive', onPress: () => BackHandler.exitApp() },
-        ]
-      );
-      return true;
-    });
-
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-      backSub.remove();
-    };
-  }, []);
-
-  useEffect(() => {
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(tasks)).catch(() => {});
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const isExitDialogOpen = useRef(false);
@@ -192,7 +154,7 @@ export default function App() {
     if (!isDataLoaded) return;
     AsyncStorage.setItem(THEME_KEY, JSON.stringify(darkMode)).catch(() => {});
   }, [darkMode, isDataLoaded]);
-
+  
     const setupNotifications = async () => {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('todo-alarms', {
