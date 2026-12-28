@@ -13,7 +13,6 @@ import {
   Platform,
   Image,
   Keyboard,
-  PanResponder,
   Animated,
   Dimensions,
 } from 'react-native';
@@ -27,7 +26,7 @@ import * as Notifications from 'expo-notifications';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-function ZoomableImageModal({ uri, onClose }) {
+function ZoomableImageOverlay({ uri, onClose }) {
   const scale = useRef(new Animated.Value(1)).current;
   const translateX = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(0)).current;
@@ -37,14 +36,20 @@ function ZoomableImageModal({ uri, onClose }) {
   const initialDistance = useRef(null);
   const initialScale = useRef(1);
   const lastTouch = useRef(null);
+  const isPinching = useRef(false);
 
   useEffect(() => {
     currentScale.current = 1;
     currentTranslate.current = { x: 0, y: 0 };
+    initialDistance.current = null;
+    lastTouch.current = null;
+    isPinching.current = false;
     scale.setValue(1);
     translateX.setValue(0);
     translateY.setValue(0);
   }, [uri]);
+
+  if (!uri) return null;
 
   const getDistance = (touches) => {
     const dx = touches[0].pageX - touches[1].pageX;
@@ -52,81 +57,102 @@ function ZoomableImageModal({ uri, onClose }) {
     return Math.sqrt(dx * dx + dy * dy);
   };
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (evt) => {
-        const touches = evt.nativeEvent.touches;
-        if (touches.length === 2) {
-          initialDistance.current = getDistance(touches);
-          initialScale.current = currentScale.current;
-        } else if (touches.length === 1) {
-          lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
-        }
-      },
-      onPanResponderMove: (evt) => {
-        const touches = evt.nativeEvent.touches;
-        if (touches.length === 2 && initialDistance.current) {
-          const dist = getDistance(touches);
-          const nextScale = Math.min(Math.max((dist / initialDistance.current) * initialScale.current, 1), 5);
-          currentScale.current = nextScale;
-          scale.setValue(nextScale);
-        } else if (touches.length === 1 && currentScale.current > 1 && lastTouch.current) {
-          const dx = touches[0].pageX - lastTouch.current.x;
-          const dy = touches[0].pageY - lastTouch.current.y;
-          lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
-          currentTranslate.current.x += dx;
-          currentTranslate.current.y += dy;
-          translateX.setValue(currentTranslate.current.x);
-          translateY.setValue(currentTranslate.current.y);
-        }
-      },
-      onPanResponderRelease: () => {
-        initialDistance.current = null;
-        lastTouch.current = null;
-        if (currentScale.current <= 1.05) {
-          currentScale.current = 1;
-          currentTranslate.current = { x: 0, y: 0 };
-          Animated.parallel([
-            Animated.spring(scale, { toValue: 1, useNativeDriver: true }),
-            Animated.spring(translateX, { toValue: 0, useNativeDriver: true }),
-            Animated.spring(translateY, { toValue: 0, useNativeDriver: true }),
-          ]).start();
-        }
-      },
-    })
-  ).current;
+  const handleTouchStart = (evt) => {
+    const touches = evt.nativeEvent.touches;
+    if (touches.length >= 2) {
+      isPinching.current = true;
+      initialDistance.current = getDistance(touches);
+      initialScale.current = currentScale.current;
+      lastTouch.current = null;
+    } else if (touches.length === 1) {
+      isPinching.current = false;
+      lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
+    }
+  };
+
+  const handleTouchMove = (evt) => {
+    const touches = evt.nativeEvent.touches;
+    if (touches.length >= 2) {
+      if (!initialDistance.current) {
+        initialDistance.current = getDistance(touches);
+        initialScale.current = currentScale.current;
+      }
+      isPinching.current = true;
+      const dist = getDistance(touches);
+      const nextScale = Math.min(
+        Math.max((dist / initialDistance.current) * initialScale.current, 1),
+        5
+      );
+      currentScale.current = nextScale;
+      scale.setValue(nextScale);
+    } else if (touches.length === 1 && !isPinching.current && currentScale.current > 1) {
+      if (!lastTouch.current) {
+        lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
+        return;
+      }
+      const dx = touches[0].pageX - lastTouch.current.x;
+      const dy = touches[0].pageY - lastTouch.current.y;
+      lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
+      currentTranslate.current.x += dx;
+      currentTranslate.current.y += dy;
+      translateX.setValue(currentTranslate.current.x);
+      translateY.setValue(currentTranslate.current.y);
+    }
+  };
+
+  const handleTouchEnd = (evt) => {
+    const touches = evt.nativeEvent.touches;
+    if (touches.length === 0) {
+      initialDistance.current = null;
+      lastTouch.current = null;
+      isPinching.current = false;
+
+      if (currentScale.current <= 1.05) {
+        currentScale.current = 1;
+        currentTranslate.current = { x: 0, y: 0 };
+        Animated.parallel([
+          Animated.spring(scale, { toValue: 1, useNativeDriver: true }),
+          Animated.spring(translateX, { toValue: 0, useNativeDriver: true }),
+          Animated.spring(translateY, { toValue: 0, useNativeDriver: true }),
+        ]).start();
+      }
+    } else if (touches.length === 1) {
+      initialDistance.current = null;
+      lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
+    }
+  };
 
   return (
-    <Modal visible={Boolean(uri)} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.zoomOverlay}>
-        <TouchableOpacity style={styles.zoomCloseBtn} onPress={onClose}>
-          <Text style={styles.zoomCloseText}>✕ Закрыть</Text>
-        </TouchableOpacity>
-        <View style={styles.zoomCanvas} {...panResponder.panHandlers}>
-          {uri && (
-            <Animated.Image
-              source={{ uri }}
-              resizeMode="contain"
-              style={[
-                styles.zoomFullImage,
-                {
-                  transform: [
-                    { translateX },
-                    { translateY },
-                    { scale },
-                  ],
-                },
-              ]}
-            />
-          )}
-        </View>
-        <Text style={styles.zoomHintText}>Сведите или разведите пальцы для масштаба</Text>
+    <View style={styles.zoomOverlay}>
+      <TouchableOpacity style={styles.zoomCloseBtn} onPress={onClose}>
+        <Text style={styles.zoomCloseText}>✕ Закрыть</Text>
+      </TouchableOpacity>
+      <View
+        style={styles.zoomCanvas}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        <Animated.Image
+          source={{ uri }}
+          resizeMode="contain"
+          style={[
+            styles.zoomFullImage,
+            {
+              transform: [
+                { translateX },
+                { translateY },
+                { scale },
+              ],
+            },
+          ]}
+        />
       </View>
-    </Modal>
+      <Text style={styles.zoomHintText}>Сведите или разведите пальцы для масштаба</Text>
+    </View>
   );
 }
+
 export default function NotesSection({ notes, setNotes, theme }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [noteModalVisible, setNoteModalVisible] = useState(false);
@@ -271,6 +297,21 @@ export default function NotesSection({ notes, setNotes, theme }) {
     }
   };
 
+  const saveImagePermanently = async (tempUri) => {
+    try {
+      const fileName = `note_img_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.jpg`;
+      const permanentUri = FileSystem.documentDirectory + fileName;
+      await FileSystem.copyAsync({
+        from: tempUri,
+        to: permanentUri,
+      });
+      return permanentUri;
+    } catch (e) {
+      console.warn('Не удалось скопировать фото:', e);
+      return tempUri;
+    }
+  };
+
   const pickImageFromGallery = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
@@ -285,8 +326,10 @@ export default function NotesSection({ notes, setNotes, theme }) {
     });
 
     if (!result.canceled && result.assets) {
-      const newUris = result.assets.map((asset) => asset.uri);
-      setNoteImages((prev) => [...prev, ...newUris]);
+      const savedUris = await Promise.all(
+        result.assets.map((asset) => saveImagePermanently(asset.uri))
+      );
+      setNoteImages((prev) => [...prev, ...savedUris]);
     }
   };
 
@@ -302,7 +345,8 @@ export default function NotesSection({ notes, setNotes, theme }) {
     });
 
     if (!result.canceled && result.assets && result.assets.length > 0) {
-      setNoteImages((prev) => [...prev, result.assets[0].uri]);
+      const savedUri = await saveImagePermanently(result.assets[0].uri);
+      setNoteImages((prev) => [...prev, savedUri]);
     }
   };
 
@@ -576,8 +620,6 @@ export default function NotesSection({ notes, setNotes, theme }) {
         <Text style={styles.newNoteFabText}>+ Новая заметка</Text>
       </TouchableOpacity>
 
-      <ZoomableImageModal uri={previewImageUri} onClose={() => setPreviewImageUri(null)} />
-
       <Modal visible={noteModalVisible} animationType="slide" onRequestClose={() => setNoteModalVisible(false)}>
         <SafeAreaView style={[styles.modalContainer, theme.bg]} edges={['top', 'bottom']}>
           <View style={styles.modalHeader}>
@@ -684,12 +726,18 @@ export default function NotesSection({ notes, setNotes, theme }) {
               multiline
               textAlignVertical="top"
             />
-          </ScrollView>
+              </ScrollView>
+          <ZoomableImageOverlay uri={previewImageUri} onClose={() => setPreviewImageUri(null)} />
         </SafeAreaView>
       </Modal>
+
+      {!noteModalVisible && (
+        <ZoomableImageOverlay uri={previewImageUri} onClose={() => setPreviewImageUri(null)} />
+      )}
     </View>
   );
 }
+
 
 const styles = StyleSheet.create({
   notesContainer: { flex: 1, marginTop: 12 },
@@ -743,8 +791,24 @@ const styles = StyleSheet.create({
   removeImgBtn: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.65)', width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   removeImgText: { color: '#FFF', fontSize: 12, fontWeight: 'bold' },
   modalBodyInput: { fontSize: 16, lineHeight: 24, minHeight: 250 },
-  zoomOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.95)', justifyContent: 'center', alignItems: 'center' },
-  zoomCloseBtn: { position: 'absolute', top: 48, right: 20, zIndex: 10, backgroundColor: 'rgba(255,255,255,0.18)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 },
+    zoomOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.96)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 999,
+    elevation: 999,
+  },
+  zoomCloseBtn: {
+    position: 'absolute',
+    top: 48,
+    right: 20,
+    zIndex: 1000,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
   zoomCloseText: { color: '#FFF', fontSize: 15, fontWeight: '700' },
   zoomCanvas: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT * 0.8, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
   zoomFullImage: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT * 0.8 },
