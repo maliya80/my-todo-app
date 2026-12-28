@@ -13,13 +13,120 @@ import {
   Platform,
   Image,
   Keyboard,
+  PanResponder,
+  Animated,
+  Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import * as Notifications from 'expo-notifications';
 
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+function ZoomableImageModal({ uri, onClose }) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const translateX = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(0)).current;
+
+  const currentScale = useRef(1);
+  const currentTranslate = useRef({ x: 0, y: 0 });
+  const initialDistance = useRef(null);
+  const initialScale = useRef(1);
+  const lastTouch = useRef(null);
+
+  useEffect(() => {
+    currentScale.current = 1;
+    currentTranslate.current = { x: 0, y: 0 };
+    scale.setValue(1);
+    translateX.setValue(0);
+    translateY.setValue(0);
+  }, [uri]);
+
+  const getDistance = (touches) => {
+    const dx = touches[0].pageX - touches[1].pageX;
+    const dy = touches[0].pageY - touches[1].pageY;
+    return Math.sqrt(dx * dx + dy * dy);
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (evt) => {
+        const touches = evt.nativeEvent.touches;
+        if (touches.length === 2) {
+          initialDistance.current = getDistance(touches);
+          initialScale.current = currentScale.current;
+        } else if (touches.length === 1) {
+          lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
+        }
+      },
+      onPanResponderMove: (evt) => {
+        const touches = evt.nativeEvent.touches;
+        if (touches.length === 2 && initialDistance.current) {
+          const dist = getDistance(touches);
+          const nextScale = Math.min(Math.max((dist / initialDistance.current) * initialScale.current, 1), 5);
+          currentScale.current = nextScale;
+          scale.setValue(nextScale);
+        } else if (touches.length === 1 && currentScale.current > 1 && lastTouch.current) {
+          const dx = touches[0].pageX - lastTouch.current.x;
+          const dy = touches[0].pageY - lastTouch.current.y;
+          lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
+          currentTranslate.current.x += dx;
+          currentTranslate.current.y += dy;
+          translateX.setValue(currentTranslate.current.x);
+          translateY.setValue(currentTranslate.current.y);
+        }
+      },
+      onPanResponderRelease: () => {
+        initialDistance.current = null;
+        lastTouch.current = null;
+        if (currentScale.current <= 1.05) {
+          currentScale.current = 1;
+          currentTranslate.current = { x: 0, y: 0 };
+          Animated.parallel([
+            Animated.spring(scale, { toValue: 1, useNativeDriver: true }),
+            Animated.spring(translateX, { toValue: 0, useNativeDriver: true }),
+            Animated.spring(translateY, { toValue: 0, useNativeDriver: true }),
+          ]).start();
+        }
+      },
+    })
+  ).current;
+
+  return (
+    <Modal visible={Boolean(uri)} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.zoomOverlay}>
+        <TouchableOpacity style={styles.zoomCloseBtn} onPress={onClose}>
+          <Text style={styles.zoomCloseText}>✕ Закрыть</Text>
+        </TouchableOpacity>
+        <View style={styles.zoomCanvas} {...panResponder.panHandlers}>
+          {uri && (
+            <Animated.Image
+              source={{ uri }}
+              resizeMode="contain"
+              style={[
+                styles.zoomFullImage,
+                {
+                  transform: [
+                    { translateX },
+                    { translateY },
+                    { scale },
+                  ],
+                },
+              ]}
+            />
+          )}
+        </View>
+        <Text style={styles.zoomHintText}>Сведите или разведите пальцы для масштаба</Text>
+      </View>
+    </Modal>
+  );
+}
 export default function NotesSection({ notes, setNotes, theme }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [noteModalVisible, setNoteModalVisible] = useState(false);
@@ -27,6 +134,15 @@ export default function NotesSection({ notes, setNotes, theme }) {
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
   const [noteImages, setNoteImages] = useState([]);
+  const [previewImageUri, setPreviewImageUri] = useState(null);
+
+  // Состояния будильника для заметки
+  const [hasNoteReminder, setHasNoteReminder] = useState(false);
+  const [noteReminderDate, setNoteReminderDate] = useState(new Date());
+  const [repeatThreeTimes, setRepeatThreeTimes] = useState(false);
+  const [showNotePicker, setShowNotePicker] = useState(false);
+  const [notePickerMode, setNotePickerMode] = useState('date');
+
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const scrollViewRef = useRef(null);
 
@@ -49,13 +165,110 @@ export default function NotesSection({ notes, setNotes, theme }) {
       setNoteTitle(noteItem.title);
       setNoteBody(noteItem.content);
       setNoteImages(noteItem.images || []);
+      if (noteItem.reminderTimestamp) {
+        setHasNoteReminder(true);
+        setNoteReminderDate(new Date(noteItem.reminderTimestamp));
+        setRepeatThreeTimes(Boolean(noteItem.repeatThreeTimes));
+      } else {
+        setHasNoteReminder(false);
+        setNoteReminderDate(new Date(Date.now() + 60000));
+        setRepeatThreeTimes(false);
+      }
     } else {
       setEditingNoteId(null);
       setNoteTitle('');
       setNoteBody('');
       setNoteImages([]);
+      setHasNoteReminder(false);
+      setNoteReminderDate(new Date(Date.now() + 60000));
+      setRepeatThreeTimes(false);
     }
     setNoteModalVisible(true);
+  };
+
+  const openNoteReminderPicker = () => {
+    if (!hasNoteReminder) {
+      setNoteReminderDate(new Date(Date.now() + 60000));
+      setRepeatThreeTimes(false);
+    }
+    setNotePickerMode('date');
+    setShowNotePicker(true);
+  };
+
+  const onNoteDateTimeChange = (event, selectedDate) => {
+    if (event.type === 'dismissed') {
+      setShowNotePicker(false);
+      setNotePickerMode('date');
+      return;
+    }
+    const currentDate = selectedDate || noteReminderDate;
+    setNoteReminderDate(currentDate);
+
+    if (Platform.OS === 'android') {
+      if (notePickerMode === 'date') {
+        setNotePickerMode('time');
+      } else {
+        setShowNotePicker(false);
+        setNotePickerMode('date');
+        setHasNoteReminder(true);
+      }
+    } else {
+      setShowNotePicker(false);
+      setHasNoteReminder(true);
+    }
+  };
+
+  const formatNoteReminderLabel = (targetDate, isRepeat3x) => {
+    const day = String(targetDate.getDate()).padStart(2, '0');
+    const month = String(targetDate.getMonth() + 1).padStart(2, '0');
+    const hours = String(targetDate.getHours()).padStart(2, '0');
+    const minutes = String(targetDate.getMinutes()).padStart(2, '0');
+    const suffix = isRepeat3x ? ' (3 раза каждые 5 мин)' : '';
+    return `${day}.${month} в ${hours}:${minutes}${suffix}`;
+  };
+
+  const cancelNoteNotifications = async (notificationIds) => {
+    if (!notificationIds || !Array.isArray(notificationIds)) return;
+    for (const id of notificationIds) {
+      try {
+        await Notifications.cancelScheduledNotificationAsync(id);
+      } catch (e) {}
+    }
+  };
+
+  const scheduleNoteNotifications = async (titleText, triggerDate, isRepeat3x) => {
+    if (triggerDate <= new Date()) {
+      Alert.alert('Неверное время', 'Выберите время напоминания в будущем.');
+      return null;
+    }
+
+    const offsets = isRepeat3x ? [0, 5 * 60 * 1000, 10 * 60 * 1000] :;
+    const scheduledIds = [];
+
+    try {
+      for (let i = 0; i < offsets.length; i++) {
+        const fireDate = new Date(triggerDate.getTime() + offsets[i]);
+        const id = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: isRepeat3x ? `Напоминание о заметке (${i + 1}/3) ⏰` : 'Напоминание о заметке ⏰',
+            body: titleText,
+            sound: true,
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: fireDate,
+            channelId: 'todo-alarms',
+          },
+        });
+        scheduledIds.push(id);
+      }
+      return scheduledIds;
+    } catch (e) {
+      console.error(e);
+      await cancelNoteNotifications(scheduledIds);
+      Alert.alert('Ошибка', 'Не удалось установить напоминание.');
+      return null;
+    }
   };
 
   const pickImageFromGallery = async () => {
@@ -102,13 +315,31 @@ export default function NotesSection({ notes, setNotes, theme }) {
       prev.map((n) => (n.id === noteId ? { ...n, pinned: !n.pinned } : n))
     );
   };
-    const saveStandaloneNote = () => {
+    const saveStandaloneNote = async () => {
     const title = noteTitle.trim() || 'Без названия';
     const content = noteBody.trim();
 
     if (!content && !noteTitle.trim() && noteImages.length === 0) {
       setNoteModalVisible(false);
       return;
+    }
+
+    if (editingNoteId) {
+      const oldNote = notes.find((n) => n.id === editingNoteId);
+      if (oldNote && oldNote.notificationIds) {
+        await cancelNoteNotifications(oldNote.notificationIds);
+      }
+    }
+
+    let notificationIds = null;
+    let reminderText = null;
+    let reminderTimestamp = null;
+
+    if (hasNoteReminder) {
+      notificationIds = await scheduleNoteNotifications(title, noteReminderDate, repeatThreeTimes);
+      if (!notificationIds) return;
+      reminderText = formatNoteReminderLabel(noteReminderDate, repeatThreeTimes);
+      reminderTimestamp = noteReminderDate.getTime();
     }
 
     const nowDate = new Date().toLocaleDateString('ru-RU', {
@@ -120,19 +351,42 @@ export default function NotesSection({ notes, setNotes, theme }) {
     if (editingNoteId) {
       setNotes((prev) =>
         prev.map((n) =>
-          n.id === editingNoteId ? { ...n, title, content, images: noteImages, updatedAt: nowDate } : n
+          n.id === editingNoteId
+            ? {
+                ...n,
+                title,
+                content,
+                images: noteImages,
+                updatedAt: nowDate,
+                reminderText,
+                reminderTimestamp,
+                notificationIds,
+                repeatThreeTimes: hasNoteReminder ? repeatThreeTimes : false,
+              }
+            : n
         )
       );
     } else {
       setNotes((prev) => [
-        { id: Date.now().toString(), title, content, images: noteImages, pinned: false, updatedAt: nowDate },
+        {
+          id: Date.now().toString(),
+          title,
+          content,
+          images: noteImages,
+          pinned: false,
+          updatedAt: nowDate,
+          reminderText,
+          reminderTimestamp,
+          notificationIds,
+          repeatThreeTimes: hasNoteReminder ? repeatThreeTimes : false,
+        },
         ...prev,
       ]);
     }
     setNoteModalVisible(false);
   };
 
-    const confirmDeleteNote = (noteItem) => {
+  const confirmDeleteNote = (noteItem) => {
     Alert.alert(
       'Удалить заметку?',
       `Вы уверены, что хотите удалить заметку «${noteItem.title}»?`,
@@ -150,7 +404,10 @@ export default function NotesSection({ notes, setNotes, theme }) {
                 {
                   text: 'Да, удалить навсегда',
                   style: 'destructive',
-                  onPress: () => {
+                  onPress: async () => {
+                    if (noteItem.notificationIds) {
+                      await cancelNoteNotifications(noteItem.notificationIds);
+                    }
                     setNotes((prev) => prev.filter((n) => n.id !== noteItem.id));
                   },
                 },
@@ -227,7 +484,8 @@ export default function NotesSection({ notes, setNotes, theme }) {
       Alert.alert('Ошибка', 'Не удалось создать PDF-файл.');
     }
   };
-    const filteredNotes = notes
+
+  const filteredNotes = notes
     .filter((n) => {
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase();
@@ -270,16 +528,21 @@ export default function NotesSection({ notes, setNotes, theme }) {
       {item.images && item.images.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.cardThumbScroll}>
           {item.images.map((uri, idx) => (
-            <Image key={idx} source={{ uri }} style={styles.cardThumbImage} />
+            <TouchableOpacity key={idx} activeOpacity={0.85} onPress={() => setPreviewImageUri(uri)}>
+              <Image source={{ uri }} style={styles.cardThumbImage} />
+            </TouchableOpacity>
           ))}
         </ScrollView>
+      )}
+
+      {item.reminderText && (
+        <Text style={styles.noteReminderBadge}>⏰ {item.reminderText}</Text>
       )}
 
       <Text style={[styles.noteDateText, theme.subText]}>{item.updatedAt}</Text>
     </TouchableOpacity>
   );
-
-  return (
+    return (
     <View style={styles.notesContainer}>
       <View style={[styles.searchBox, theme.card]}>
         <Text style={styles.searchIcon}>🔍</Text>
@@ -313,6 +576,8 @@ export default function NotesSection({ notes, setNotes, theme }) {
         <Text style={styles.newNoteFabText}>+ Новая заметка</Text>
       </TouchableOpacity>
 
+      <ZoomableImageModal uri={previewImageUri} onClose={() => setPreviewImageUri(null)} />
+
       <Modal visible={noteModalVisible} animationType="slide" onRequestClose={() => setNoteModalVisible(false)}>
         <SafeAreaView style={[styles.modalContainer, theme.bg]} edges={['top', 'bottom']}>
           <View style={styles.modalHeader}>
@@ -334,12 +599,56 @@ export default function NotesSection({ notes, setNotes, theme }) {
             <TouchableOpacity style={[styles.photoToolBtn, theme.chip]} onPress={takePhotoWithCamera}>
               <Text style={[styles.photoToolText, theme.text]}>📷 Камера</Text>
             </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.photoToolBtn, theme.chip, hasNoteReminder && styles.reminderToolActive]}
+              onPress={openNoteReminderPicker}
+            >
+              <Text style={[styles.photoToolText, theme.text, hasNoteReminder && styles.reminderToolTextActive]}>
+                ⏰ Напомнить
+              </Text>
+            </TouchableOpacity>
           </View>
+
+          {hasNoteReminder && (
+            <View style={[styles.noteReminderPanel, theme.card]}>
+              <View style={styles.noteReminderTop}>
+                <Text style={styles.noteReminderInfo}>
+                  ⏰ {formatNoteReminderLabel(noteReminderDate, repeatThreeTimes)}
+                </Text>
+                <TouchableOpacity onPress={() => { setHasNoteReminder(false); setRepeatThreeTimes(false); }}>
+                  <Text style={styles.cancelLinkText}>Убрать</Text>
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                style={styles.repeatCheckRow}
+                activeOpacity={0.7}
+                onPress={() => setRepeatThreeTimes(!repeatThreeTimes)}
+              >
+                <View style={[styles.miniCheckbox, repeatThreeTimes && styles.miniCheckboxChecked]}>
+                  {repeatThreeTimes && <Text style={styles.miniCheckmark}>✓</Text>}
+                </View>
+                <Text style={[styles.repeatCheckLabel, theme.text]}>
+                  Повторить 3 раза каждые 5 минут
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {showNotePicker && (
+            <DateTimePicker
+              value={noteReminderDate}
+              mode={notePickerMode}
+              is24Hour={true}
+              display="default"
+              onChange={onNoteDateTimeChange}
+            />
+          )}
 
           <ScrollView
             ref={scrollViewRef}
             style={styles.modalScroll}
-            contentContainerStyle={{ paddingBottom: keyboardHeight + 50 }}
+            contentContainerStyle={{ paddingBottom: keyboardHeight + 26 }}
             keyboardShouldPersistTaps="handled"
             onContentSizeChange={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
           >
@@ -355,7 +664,9 @@ export default function NotesSection({ notes, setNotes, theme }) {
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.editorImagesScroll}>
                 {noteImages.map((uri, idx) => (
                   <View key={idx} style={styles.editorImageWrap}>
-                    <Image source={{ uri }} style={styles.editorImage} />
+                    <TouchableOpacity activeOpacity={0.85} onPress={() => setPreviewImageUri(uri)}>
+                      <Image source={{ uri }} style={styles.editorImage} />
+                    </TouchableOpacity>
                     <TouchableOpacity style={styles.removeImgBtn} onPress={() => removeImageFromNote(idx)}>
                       <Text style={styles.removeImgText}>✕</Text>
                     </TouchableOpacity>
@@ -379,6 +690,7 @@ export default function NotesSection({ notes, setNotes, theme }) {
     </View>
   );
 }
+
 const styles = StyleSheet.create({
   notesContainer: { flex: 1, marginTop: 12 },
   searchBox: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 20, marginBottom: 10, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, elevation: 2 },
@@ -400,6 +712,7 @@ const styles = StyleSheet.create({
   notePreviewText: { fontSize: 14, lineHeight: 20, marginBottom: 8 },
   cardThumbScroll: { marginBottom: 8 },
   cardThumbImage: { width: 64, height: 64, borderRadius: 8, marginRight: 8 },
+  noteReminderBadge: { fontSize: 12, color: '#4A90E2', fontWeight: '600', marginBottom: 4 },
   noteDateText: { fontSize: 12 },
   emptyText: { textAlign: 'center', marginTop: 40, fontSize: 16 },
   newNoteFab: { position: 'absolute', bottom: 18, alignSelf: 'center', backgroundColor: '#4A90E2', paddingHorizontal: 22, paddingVertical: 14, borderRadius: 28, elevation: 4 },
@@ -409,15 +722,31 @@ const styles = StyleSheet.create({
   modalHeaderTitle: { fontSize: 17, fontWeight: '700' },
   cancelLinkText: { fontSize: 14, color: '#FF5252', fontWeight: '600' },
   saveLinkText: { fontSize: 15, color: '#4A90E2', fontWeight: '700' },
-  photoToolbar: { flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 10, gap: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(150,150,150,0.15)' },
-  photoToolBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
-  photoToolText: { fontSize: 14, fontWeight: '600' },
+  photoToolbar: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 20, paddingVertical: 10, gap: 8, borderBottomWidth: 1, borderBottomColor: 'rgba(150,150,150,0.15)' },
+  photoToolBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12 },
+  photoToolText: { fontSize: 13, fontWeight: '600' },
+  reminderToolActive: { backgroundColor: '#FFD54F' },
+  reminderToolTextActive: { color: '#1A1A1A' },
+  noteReminderPanel: { marginHorizontal: 20, marginTop: 10, padding: 12, borderRadius: 12, elevation: 2 },
+  noteReminderTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  noteReminderInfo: { fontSize: 13, fontWeight: '600', color: '#4A90E2', flex: 1, marginRight: 8 },
+  repeatCheckRow: { flexDirection: 'row', alignItems: 'center', paddingTop: 2 },
+  miniCheckbox: { width: 20, height: 20, borderRadius: 5, borderWidth: 2, borderColor: '#4A90E2', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+  miniCheckboxChecked: { backgroundColor: '#4A90E2' },
+  miniCheckmark: { color: '#FFF', fontSize: 12, fontWeight: 'bold' },
+  repeatCheckLabel: { fontSize: 13, fontWeight: '500' },
   modalScroll: { flex: 1, paddingHorizontal: 20, paddingTop: 16 },
   modalTitleInput: { fontSize: 22, fontWeight: 'bold', marginBottom: 12 },
-  editorImagesScroll: { marginBottom: 16 },
+    editorImagesScroll: { marginBottom: 16 },
   editorImageWrap: { position: 'relative', marginRight: 12 },
   editorImage: { width: 110, height: 110, borderRadius: 12 },
   removeImgBtn: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.65)', width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   removeImgText: { color: '#FFF', fontSize: 12, fontWeight: 'bold' },
   modalBodyInput: { fontSize: 16, lineHeight: 24, minHeight: 250 },
+  zoomOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.95)', justifyContent: 'center', alignItems: 'center' },
+  zoomCloseBtn: { position: 'absolute', top: 48, right: 20, zIndex: 10, backgroundColor: 'rgba(255,255,255,0.18)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 },
+  zoomCloseText: { color: '#FFF', fontSize: 15, fontWeight: '700' },
+  zoomCanvas: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT * 0.8, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
+  zoomFullImage: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT * 0.8 },
+  zoomHintText: { position: 'absolute', bottom: 32, color: 'rgba(255,255,255,0.65)', fontSize: 13 },
 });
