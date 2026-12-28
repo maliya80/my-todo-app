@@ -12,6 +12,7 @@ import {
   ScrollView,
   Modal,
   Keyboard,
+  BackHandler,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -59,7 +60,6 @@ export default function App() {
   const [filter, setFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Категории
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('all');
   const [taskCategoryId, setTaskCategoryId] = useState(null);
@@ -69,6 +69,7 @@ export default function App() {
 
   const [date, setDate] = useState(new Date());
   const [hasReminder, setHasReminder] = useState(false);
+  const [includeTime, setIncludeTime] = useState(true);
   const [repeatType, setRepeatType] = useState('once');
   const [isImportant, setIsImportant] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -87,9 +88,23 @@ export default function App() {
     const hideSub = Keyboard.addListener('keyboardDidHide', () => {
       setKeyboardHeight(0);
     });
+
+    const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
+      Alert.alert(
+        'Выход из приложения',
+        'Вы уверены, что хотите выйти из приложения?',
+        [
+          { text: 'Остаться', style: 'cancel' },
+          { text: 'Выйти', style: 'destructive', onPress: () => BackHandler.exitApp() },
+        ]
+      );
+      return true;
+    });
+
     return () => {
       showSub.remove();
       hideSub.remove();
+      backSub.remove();
     };
   }, []);
 
@@ -219,8 +234,16 @@ export default function App() {
   };
 
   const openDateTimePicker = () => {
-    if (!hasReminder) setDate(new Date(Date.now() + 60000));
+    if (!hasReminder) {
+      setDate(new Date(Date.now() + 60000));
+      setIncludeTime(true);
+    }
     setPickerMode('date');
+    setShowPicker(true);
+  };
+
+  const openTimePickerOnly = () => {
+    setPickerMode('time');
     setShowPicker(true);
   };
 
@@ -229,6 +252,7 @@ export default function App() {
     setTaskNote('');
     setShowTaskNoteInput(false);
     setHasReminder(false);
+    setIncludeTime(true);
     setRepeatType('once');
     setIsImportant(false);
     setEditingId(null);
@@ -238,6 +262,7 @@ export default function App() {
   const onDateTimeChange = (event, selectedDate) => {
     if (event.type === 'dismissed') {
       setShowPicker(false);
+      setPickerMode('date');
       return;
     }
     const currentDate = selectedDate || date;
@@ -245,10 +270,16 @@ export default function App() {
 
     if (Platform.OS === 'android') {
       if (pickerMode === 'date') {
-        setPickerMode('time');
+        if (includeTime) {
+          setPickerMode('time');
+        } else {
+          setShowPicker(false);
+          setHasReminder(true);
+        }
       } else {
         setShowPicker(false);
         setPickerMode('date');
+        setIncludeTime(true);
         setHasReminder(true);
       }
     } else {
@@ -257,19 +288,25 @@ export default function App() {
     }
   };
 
-  const formatReminderLabel = (targetDate, repeat) => {
+  const formatReminderLabel = (targetDate, repeat, withTime = true) => {
     const day = String(targetDate.getDate()).padStart(2, '0');
     const month = String(targetDate.getMonth() + 1).padStart(2, '0');
     const hours = String(targetDate.getHours()).padStart(2, '0');
     const minutes = String(targetDate.getMinutes()).padStart(2, '0');
+
+    if (!withTime) {
+      if (repeat === 'daily') return 'Каждый день';
+      if (repeat === 'weekly') return `Раз в неделю (${WEEKDAYS[targetDate.getDay()]})`;
+      if (repeat === 'monthly') return `Раз в месяц (${targetDate.getDate()}-го)`;
+      return `${day}.${month}`;
+    }
 
     if (repeat === 'daily') return `Каждый день в ${hours}:${minutes}`;
     if (repeat === 'weekly') return `Раз в неделю (${WEEKDAYS[targetDate.getDay()]}) в ${hours}:${minutes}`;
     if (repeat === 'monthly') return `Раз в месяц (${targetDate.getDate()}-го) в ${hours}:${minutes}`;
     return `${day}.${month} в ${hours}:${minutes}`;
   };
-
-  const scheduleNotification = async (taskText, triggerDate, repeat) => {
+    const scheduleNotification = async (taskText, triggerDate, repeat) => {
     if (repeat === 'once' && triggerDate <= new Date()) {
       Alert.alert('Неверное время', 'Для разового напоминания выберите время в будущем.');
       return null;
@@ -315,9 +352,11 @@ export default function App() {
     let reminderTimestamp = null;
 
     if (hasReminder) {
-      notificationId = await scheduleNotification(task.trim(), date, repeatType);
-      if (!notificationId) return;
-      reminderText = formatReminderLabel(date, repeatType);
+      if (includeTime) {
+        notificationId = await scheduleNotification(task.trim(), date, repeatType);
+        if (!notificationId) return;
+      }
+      reminderText = formatReminderLabel(date, repeatType, includeTime);
       reminderTimestamp = date.getTime();
     }
 
@@ -328,13 +367,36 @@ export default function App() {
       setTasks(
         tasks.map((item) =>
           item.id === editingId
-            ? { ...item, text: task.trim(), note: trimmedNote, categoryId: finalCatId, important: isImportant, reminderText, reminderTimestamp, notificationId, repeatType: hasReminder ? repeatType : null }
+            ? {
+                ...item,
+                text: task.trim(),
+                note: trimmedNote,
+                categoryId: finalCatId,
+                important: isImportant,
+                reminderText,
+                reminderTimestamp,
+                notificationId,
+                hasTime: hasReminder ? includeTime : false,
+                repeatType: hasReminder ? repeatType : null,
+              }
             : item
         )
       );
     } else {
       setTasks([
-        { id: Date.now().toString(), text: task.trim(), note: trimmedNote, categoryId: finalCatId, completed: false, important: isImportant, reminderText, reminderTimestamp, notificationId, repeatType: hasReminder ? repeatType : null },
+        {
+          id: Date.now().toString(),
+          text: task.trim(),
+          note: trimmedNote,
+          categoryId: finalCatId,
+          completed: false,
+          important: isImportant,
+          reminderText,
+          reminderTimestamp,
+          notificationId,
+          hasTime: hasReminder ? includeTime : false,
+          repeatType: hasReminder ? repeatType : null,
+        },
         ...tasks,
       ]);
     }
@@ -350,10 +412,12 @@ export default function App() {
     setIsImportant(Boolean(item.important));
     if (item.reminderText) {
       setHasReminder(true);
+      setIncludeTime(item.hasTime !== undefined ? item.hasTime : Boolean(item.notificationId || item.reminderText.includes(':')));
       setRepeatType(item.repeatType || 'once');
       setDate(item.reminderTimestamp ? new Date(item.reminderTimestamp) : new Date(Date.now() + 60000));
     } else {
       setHasReminder(false);
+      setIncludeTime(true);
       setRepeatType('once');
     }
   };
@@ -377,7 +441,7 @@ export default function App() {
     setExpandedTaskIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-    const confirmDeleteTask = (item) => {
+  const confirmDeleteTask = (item) => {
     Alert.alert('Удалить задачу?', `Вы уверены, что хотите удалить «${item.text}»?`, [
       { text: 'Отмена', style: 'cancel' },
       {
@@ -425,7 +489,8 @@ export default function App() {
       },
     ]);
   };
-    const filteredTasks = tasks
+
+  const filteredTasks = tasks
     .filter((t) => {
       if (filter === 'active' && t.completed) return false;
       if (filter === 'done' && !t.completed) return false;
@@ -446,6 +511,7 @@ export default function App() {
     const isExpanded = Boolean(expandedTaskIds[item.id]);
     const hasNote = Boolean(item.note && item.note.trim().length > 0);
     const catObj = categories.find((c) => c.id === item.categoryId);
+    const taskHasTime = item.hasTime !== undefined ? item.hasTime : Boolean(item.reminderText && item.reminderText.includes(':'));
 
     return (
       <View style={[styles.taskCard, theme.card, item.important && styles.importantCardBorder]}>
@@ -469,7 +535,11 @@ export default function App() {
               📝 {item.note}
             </Text>
           )}
-          {item.reminderText && <Text style={styles.reminderBadge}>⏰ {item.reminderText}</Text>}
+          {item.reminderText && (
+            <Text style={styles.reminderBadge}>
+              {taskHasTime ? '⏰' : '📅'} {item.reminderText}
+            </Text>
+          )}
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.iconActionBtn} onPress={() => startEditing(item)}>
@@ -481,8 +551,7 @@ export default function App() {
       </View>
     );
   };
-
-  return (
+    return (
     <SafeAreaProvider>
       <SafeAreaView style={[styles.container, theme.bg]} edges={['top', 'bottom']}>
         <StatusBar barStyle={darkMode ? 'light-content' : 'dark-content'} backgroundColor={darkMode ? '#121417' : '#F4F6F9'} />
@@ -569,7 +638,8 @@ export default function App() {
                 </TouchableOpacity>
               </ScrollView>
             </View>
-                        <View style={styles.filterBar}>
+
+            <View style={styles.filterBar}>
               <View style={styles.filterTabs}>
                 {[
                   { id: 'all', label: 'Все' },
@@ -610,8 +680,7 @@ export default function App() {
             {showPicker && (
               <DateTimePicker value={date} mode={pickerMode} is24Hour={true} display="default" onChange={onDateTimeChange} />
             )}
-
-            <View style={[styles.bottomSection, theme.bg, keyboardHeight > 0 && { paddingBottom: keyboardHeight + 12 }]}>
+                        <View style={[styles.bottomSection, theme.bg, keyboardHeight > 0 && { paddingBottom: keyboardHeight + 12 }]}>
               {editingId && (
                 <View style={styles.editingBanner}>
                   <Text style={styles.editingBannerText}>✏️ Редактирование задачи</Text>
@@ -644,9 +713,33 @@ export default function App() {
               {hasReminder && (
                 <View style={[styles.repeatPanel, theme.card]}>
                   <View style={styles.repeatHeader}>
-                    <Text style={styles.repeatInfoText}>⏰ {formatReminderLabel(date, repeatType)}</Text>
-                    <TouchableOpacity onPress={() => { setHasReminder(false); setRepeatType('once'); }}>
+                    <Text style={styles.repeatInfoText}>
+                      {includeTime ? '⏰' : '📅'} {formatReminderLabel(date, repeatType, includeTime)}
+                    </Text>
+                    <TouchableOpacity onPress={() => { setHasReminder(false); setIncludeTime(true); setRepeatType('once'); }}>
                       <Text style={styles.cancelLinkText}>Убрать</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.timeToggleRow}>
+                    <TouchableOpacity
+                      style={[styles.timeModeChip, theme.chip, !includeTime && styles.repeatChipActive]}
+                      onPress={() => setIncludeTime(false)}
+                    >
+                      <Text style={[styles.repeatChipText, theme.text, !includeTime && styles.repeatChipTextActive]}>
+                        📅 Только день (без времени)
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.timeModeChip, theme.chip, includeTime && styles.repeatChipActive]}
+                      onPress={() => {
+                        setIncludeTime(true);
+                        openTimePickerOnly();
+                      }}
+                    >
+                      <Text style={[styles.repeatChipText, theme.text, includeTime && styles.repeatChipTextActive]}>
+                        ⏰ Указать время
+                      </Text>
                     </TouchableOpacity>
                   </View>
 
@@ -830,6 +923,8 @@ const styles = StyleSheet.create({
   repeatHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   repeatInfoText: { fontSize: 13, fontWeight: '600', color: '#4A90E2' },
   cancelLinkText: { fontSize: 14, color: '#FF5252', fontWeight: '600' },
+  timeToggleRow: { flexDirection: 'row', gap: 6, marginBottom: 8 },
+  timeModeChip: { flex: 1, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 14, alignItems: 'center' },
   repeatOptionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   repeatChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16 },
   repeatChipActive: { backgroundColor: '#4A90E2' },
