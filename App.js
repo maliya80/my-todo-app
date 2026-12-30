@@ -14,6 +14,7 @@ import {
   Keyboard,
   BackHandler,
   AppState,
+  Linking,
 } from 'react-native';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -27,7 +28,7 @@ const NOTES_STORAGE_KEY = '@my_standalone_notes_v1';
 const CATEGORIES_KEY = '@my_todo_categories_v1';
 const THEME_KEY = '@my_todo_theme';
 const TASK_SORT_KEY = '@my_todo_task_sort_v1';
-const ALARM_CHANNEL_ID = 'todo-alarms-v2';
+const ALARM_CHANNEL_ID = 'todo-alarms-v3';
 const WEEKDAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 
 const DEFAULT_CATEGORIES = [
@@ -102,7 +103,6 @@ export const computeNextAlarmTimestamp = (baseTimestamp, repeatType, nowMs = Dat
 
   return baseTimestamp;
 };
-
 export default function App() {
   const [activeSection, setActiveSection] = useState('tasks');
   const [darkMode, setDarkMode] = useState(false);
@@ -211,7 +211,7 @@ export default function App() {
 
       exitDialogTimer.current = setTimeout(() => {
         isExitDialogOpen.current = false;
-      }, 6000);
+      }, 5000);
 
       Alert.alert(
         'Выход из приложения',
@@ -251,7 +251,395 @@ export default function App() {
       backSub.remove();
     };
   }, []);
+
+  useEffect(() => {
+    if (!isDataLoaded) return;
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(tasks)).catch(() => {});
+  }, [tasks, isDataLoaded]);
+
+  useEffect(() => {
+    if (!isDataLoaded) return;
+    AsyncStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes)).catch(() => {});
+  }, [notes, isDataLoaded]);
+
+  useEffect(() => {
+    if (!isDataLoaded) return;
+    AsyncStorage.setItem(CATEGORIES_KEY, JSON.stringify(categories)).catch(() => {});
+  }, [categories, isDataLoaded]);
+
+  useEffect(() => {
+    if (!isDataLoaded) return;
+    AsyncStorage.setItem(THEME_KEY, JSON.stringify(darkMode)).catch(() => {});
+  }, [darkMode, isDataLoaded]);
+
+  useEffect(() => {
+    if (!isDataLoaded) return;
+    AsyncStorage.setItem(TASK_SORT_KEY, sortBy).catch(() => {});
+  }, [sortBy, isDataLoaded]);
+    const setupNotifications = async () => {
+    try {
       if (Platform.OS === 'android') {
+        await Notifications.setNotificationChannelAsync(ALARM_CHANNEL_ID, {
+          name: 'Будильники и напоминания',
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern:,
+          enableVibrate: true,
+          enableLights: true,
+          lightColor: '#4A90E2',
+          sound: 'default',
+          bypassDnd: true,
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        });
+      }
+      const { status: existingStatus } = await Notifications.getPermissionsAsync();
+      let finalStatus = existingStatus;
+      if (existingStatus !== 'granted') {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
+      if (finalStatus !== 'granted') {
+        Alert.alert(
+          'Разрешите уведомления',
+          'Без этого разрешения будильник не сможет напомнить о задаче. Откройте настройки и включите уведомления и работу в фоне.',
+          [
+            { text: 'Позже', style: 'cancel' },
+            { text: 'В настройки', onPress: () => Linking.openSettings() },
+          ]
+        );
+      }
+    } catch (e) {
+      console.warn('Ошибка настройки канала уведомлений:', e);
+    }
+  };
+
+  const cancelTaskNotifications = async (item) => {
+    if (!item) return;
+    const ids = [];
+    if (item.notificationId) ids.push(item.notificationId);
+    if (Array.isArray(item.notificationIds)) ids.push(...item.notificationIds);
+    for (const id of ids) {
+      try {
+        await Notifications.cancelScheduledNotificationAsync(id);
+      } catch (e) {}
+    }
+  };
+
+  const scheduleNotification = async (taskText, triggerDate, repeat) => {
+    const now = new Date();
+    const safeTriggerDate = new Date(triggerDate.getTime());
+    safeTriggerDate.setSeconds(0, 0);
+
+    if (repeat === 'once' && safeTriggerDate.getTime() <= now.getTime()) {
+      Alert.alert('Неверное время', 'Для разового напоминания выберите время в будущем.');
+      return null;
+    }
+
+    const hour = safeTriggerDate.getHours();
+    const minute = safeTriggerDate.getMinutes();
+    const scheduledIds = [];
+
+    try {
+      if (repeat === 'daily') {
+        const id = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Ежедневное напоминание ⏰',
+            body: taskText,
+            sound: 'default',
+            priority: Notifications.AndroidNotificationPriority.MAX,
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DAILY,
+            hour,
+            minute,
+            channelId: ALARM_CHANNEL_ID,
+          },
+        });
+        scheduledIds.push(id);
+      } else if (repeat === 'weekly') {
+        const id = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Еженедельное напоминание ⏰',
+            body: taskText,
+            sound: 'default',
+            priority: Notifications.AndroidNotificationPriority.MAX,
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+            weekday: safeTriggerDate.getDay() + 1,
+            hour,
+            minute,
+            channelId: ALARM_CHANNEL_ID,
+          },
+        });
+        scheduledIds.push(id);
+      } else if (repeat === 'monthly') {
+        const id = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Ежемесячное напоминание ⏰',
+            body: taskText,
+            sound: 'default',
+            priority: Notifications.AndroidNotificationPriority.MAX,
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.MONTHLY,
+            day: safeTriggerDate.getDate(),
+            hour,
+            minute,
+            channelId: ALARM_CHANNEL_ID,
+          },
+        });
+        scheduledIds.push(id);
+      } else {
+        const primaryId = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Напоминание о задаче ⏰',
+            body: taskText,
+            sound: 'default',
+            priority: Notifications.AndroidNotificationPriority.MAX,
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: safeTriggerDate,
+            channelId: ALARM_CHANNEL_ID,
+          },
+        });
+        scheduledIds.push(primaryId);
+
+        const backupDate = new Date(safeTriggerDate.getTime() + 2 * 60 * 1000);
+        const backupId = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Повторное напоминание ⏰',
+            body: taskText,
+            sound: 'default',
+            priority: Notifications.AndroidNotificationPriority.MAX,
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: backupDate,
+            channelId: ALARM_CHANNEL_ID,
+          },
+        });
+        scheduledIds.push(backupId);
+      }
+      return scheduledIds;
+    } catch (e) {
+      console.error('Ошибка планирования будильника:', e);
+      for (const id of scheduledIds) {
+        try {
+          await Notifications.cancelScheduledNotificationAsync(id);
+        } catch (err) {}
+      }
+      Alert.alert(
+        'Ошибка будильника',
+        'Система заблокировала будильник. Проверьте разрешения в настройках приложения.',
+        [
+          { text: 'ОК', style: 'cancel' },
+          { text: 'В настройки', onPress: () => Linking.openSettings() },
+        ]
+      );
+      return null;
+    }
+  };
+
+  const verifyAndRepairTaskAlarms = async (taskList) => {
+    if (!Array.isArray(taskList) || taskList.length === 0) return;
+    try {
+      const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+      const scheduledIds = new Set(scheduled.map((s) => s.identifier));
+      const now = Date.now();
+      let changed = false;
+
+      const repaired = await Promise.all(
+        taskList.map(async (item) => {
+          if (item.completed || !item.reminderTimestamp) return item;
+
+          const repeat = item.repeatType || 'once';
+          const isFutureOnce = repeat === 'once' && item.reminderTimestamp > now + 5000;
+          const isRecurring = repeat !== 'once';
+
+          if (!isFutureOnce && !isRecurring) return item;
+
+          const existingIds = [
+            ...(item.notificationId ? [item.notificationId] : []),
+            ...(Array.isArray(item.notificationIds) ? item.notificationIds : []),
+          ];
+          const hasAnyActive = existingIds.some((id) => scheduledIds.has(id));
+
+          if (!hasAnyActive) {
+            const newIds = await scheduleNotification(item.text, new Date(item.reminderTimestamp), repeat);
+            if (newIds && newIds.length > 0) {
+              changed = true;
+              return { ...item, notificationId: newIds[0], notificationIds: newIds };
+            }
+          }
+          return item;
+        })
+      );
+
+      if (changed) {
+        setTasks(repaired);
+      }
+    } catch (e) {
+      console.warn('Проверка будильников пропущена:', e);
+    }
+  };
+
+  const loadData = async () => {
+    try {
+      const savedTasks = await AsyncStorage.getItem(STORAGE_KEY);
+      if (savedTasks !== null) {
+        const parsed = JSON.parse(savedTasks);
+        if (Array.isArray(parsed)) {
+          const normalized = parsed.map((t, idx) => ({
+            ...t,
+            createdAt: typeof t.createdAt === 'number' ? t.createdAt : (Number(t.id) || Date.now() - idx * 1000),
+          }));
+          setTasks(normalized);
+          verifyAndRepairTaskAlarms(normalized);
+        }
+      } else {
+        setTasks([]);
+      }
+
+      const savedNotes = await AsyncStorage.getItem(NOTES_STORAGE_KEY);
+      if (savedNotes !== null) {
+        const parsedNotes = JSON.parse(savedNotes);
+        if (Array.isArray(parsedNotes)) {
+          const normalizedNotes = parsedNotes.map((n, idx) => ({
+            ...n,
+            createdAt: typeof n.createdAt === 'number' ? n.createdAt : (Number(n.id) || Date.now() - idx * 1000),
+          }));
+          setNotes(normalizedNotes);
+        }
+      } else {
+        setNotes([
+          {
+            id: 'note-1',
+            title: 'Добро пожаловать в заметки',
+            content: 'Здесь можно записывать идеи, конспекты и списки, прикреплять фото и экспортировать в PDF.',
+            images: [],
+            pinned: false,
+            createdAt: Date.now(),
+            updatedAt: new Date().toLocaleDateString('ru-RU'),
+          },
+        ]);
+      }
+
+      const savedCats = await AsyncStorage.getItem(CATEGORIES_KEY);
+      if (savedCats !== null) {
+        const parsedCats = JSON.parse(savedCats);
+        if (Array.isArray(parsedCats) && parsedCats.length > 0) {
+          setCategories(parsedCats);
+        }
+      }
+
+      const savedTheme = await AsyncStorage.getItem(THEME_KEY);
+      if (savedTheme !== null) setDarkMode(JSON.parse(savedTheme));
+
+      const savedSort = await AsyncStorage.getItem(TASK_SORT_KEY);
+      if (savedSort && SORT_OPTIONS.some((o) => o.id === savedSort)) {
+        setSortBy(savedSort);
+      }
+    } catch (e) {
+      console.error('Ошибка загрузки данных:', e);
+    } finally {
+      setIsDataLoaded(true);
+    }
+  };
+
+  const openNewCategoryModal = () => {
+    setEditingCatId(null);
+    setCatInputName('');
+    setCatModalVisible(true);
+  };
+
+  const openEditCategoryModal = (cat) => {
+    setEditingCatId(cat.id);
+    setCatInputName(cat.name);
+    setCatModalVisible(true);
+  };
+
+  const handleSaveCategory = () => {
+    const trimmed = catInputName.trim();
+    if (!trimmed) {
+      setCatModalVisible(false);
+      return;
+    }
+
+    if (editingCatId) {
+      setCategories((prev) =>
+        prev.map((c) => (c.id === editingCatId ? { ...c, name: trimmed } : c))
+      );
+    } else {
+      const newCat = { id: 'cat-' + Date.now(), name: trimmed };
+      setCategories((prev) => [...prev, newCat]);
+      setSelectedCategoryFilter(newCat.id);
+      setTaskCategoryId(newCat.id);
+    }
+    setCatModalVisible(false);
+  };
+
+  const handleDeleteCategory = (catId) => {
+    Alert.alert(
+      'Удалить категорию?',
+      'Задачи из этой категории не удалятся и останутся в общем списке.',
+      [
+        { text: 'Отмена', style: 'cancel' },
+        {
+          text: 'Удалить',
+          style: 'destructive',
+          onPress: () => {
+            setCategories((prev) => prev.filter((c) => c.id !== catId));
+            setTasks((prev) =>
+              prev.map((t) => (t.categoryId === catId ? { ...t, categoryId: null } : t))
+            );
+            if (selectedCategoryFilter === catId) setSelectedCategoryFilter('all');
+            if (taskCategoryId === catId) setTaskCategoryId(null);
+            setCatModalVisible(false);
+          },
+        },
+      ]
+    );
+  };
+
+  const openDateTimePicker = () => {
+    if (!hasReminder) {
+      const nextMin = new Date(Date.now() + 60000);
+      nextMin.setSeconds(0, 0);
+      setDate(nextMin);
+      setIncludeTime(true);
+    }
+    setPickerMode('date');
+    setShowPicker(true);
+  };
+
+  const openTimePickerOnly = () => {
+    setPickerMode('time');
+    setShowPicker(true);
+  };
+
+  const resetForm = () => {
+    setTask('');
+    setTaskNote('');
+    setShowTaskNoteInput(false);
+    setHasReminder(false);
+    setIncludeTime(true);
+    setRepeatType('once');
+    setIsImportant(false);
+    setEditingId(null);
+    setTaskCategoryId(selectedCategoryFilter === 'all' ? null : selectedCategoryFilter);
+  };
+
+  const onDateTimeChange = (event, selectedDate) => {
+    if (event.type === 'dismissed') {
+      setShowPicker(false);
+      setPickerMode('date');
+      return;
+    }
+    const currentDate = selectedDate || date;
+    setDate(currentDate);
+
+    if (Platform.OS === 'android') {
       if (pickerMode === 'date') {
         if (includeTime) {
           setPickerMode('time');
@@ -278,10 +666,10 @@ export default function App() {
     const minutes = String(targetDate.getMinutes()).padStart(2, '0');
 
     if (!withTime) {
-      if (repeat === 'daily') return 'Каждый день';
-      if (repeat === 'weekly') return `Раз в неделю (${WEEKDAYS[targetDate.getDay()]})`;
-      if (repeat === 'monthly') return `Раз в месяц (${targetDate.getDate()}-го)`;
-      return `${day}.${month}`;
+      if (repeat === 'daily') return 'Каждый день (в 09:00)';
+      if (repeat === 'weekly') return `Раз в неделю (${WEEKDAYS[targetDate.getDay()]}, 09:00)`;
+      if (repeat === 'monthly') return `Раз в месяц (${targetDate.getDate()}-го, 09:00)`;
+      return `${day}.${month} (в 09:00)`;
     }
 
     if (repeat === 'daily') return `Каждый день в ${hours}:${minutes}`;
@@ -289,22 +677,19 @@ export default function App() {
     if (repeat === 'monthly') return `Раз в месяц (${targetDate.getDate()}-го) в ${hours}:${minutes}`;
     return `${day}.${month} в ${hours}:${minutes}`;
   };
-
-  const handleSaveTask = async () => {
+    const handleSaveTask = async () => {
     if (isSavingTask || task.trim().length === 0) return;
     setIsSavingTask(true);
 
     try {
       if (editingId) {
         const oldTask = tasks.find((t) => t.id === editingId);
-        if (oldTask && oldTask.notificationId) {
-          try {
-            await Notifications.cancelScheduledNotificationAsync(oldTask.notificationId);
-          } catch (e) {}
+        if (oldTask) {
+          await cancelTaskNotifications(oldTask);
         }
       }
 
-      let notificationId = null;
+      let notificationIds = null;
       let reminderText = null;
       let reminderTimestamp = null;
 
@@ -312,13 +697,18 @@ export default function App() {
         const normalizedDate = new Date(date.getTime());
         if (!includeTime) {
           normalizedDate.setHours(9, 0, 0, 0);
+          if (repeatType === 'once' && normalizedDate.getTime() <= Date.now()) {
+            normalizedDate.setTime(Date.now() + 60 * 1000);
+            normalizedDate.setSeconds(0, 0);
+          }
         } else {
           normalizedDate.setSeconds(0, 0);
-          notificationId = await scheduleNotification(task.trim(), normalizedDate, repeatType);
-          if (!notificationId) {
-            setIsSavingTask(false);
-            return;
-          }
+        }
+
+        notificationIds = await scheduleNotification(task.trim(), normalizedDate, repeatType);
+        if (!notificationIds || notificationIds.length === 0) {
+          setIsSavingTask(false);
+          return;
         }
         reminderText = formatReminderLabel(normalizedDate, repeatType, includeTime);
         reminderTimestamp = normalizedDate.getTime();
@@ -344,7 +734,8 @@ export default function App() {
                   important: isImportant,
                   reminderText,
                   reminderTimestamp,
-                  notificationId,
+                  notificationId: notificationIds ? notificationIds[0] : null,
+                  notificationIds,
                   hasTime: hasReminder ? includeTime : false,
                   repeatType: hasReminder ? repeatType : null,
                 }
@@ -364,7 +755,8 @@ export default function App() {
             important: isImportant,
             reminderText,
             reminderTimestamp,
-            notificationId,
+            notificationId: notificationIds ? notificationIds[0] : null,
+            notificationIds,
             hasTime: hasReminder ? includeTime : false,
             repeatType: hasReminder ? repeatType : null,
           },
@@ -376,7 +768,8 @@ export default function App() {
       setIsSavingTask(false);
     }
   };
-    const startEditing = (item) => {
+
+  const startEditing = (item) => {
     setEditingId(item.id);
     setTask(item.text);
     setTaskNote(item.note || '');
@@ -404,10 +797,8 @@ export default function App() {
       tasks.map(async (item) => {
         if (item.id === id) {
           const nextCompleted = !item.completed;
-          if (nextCompleted && item.notificationId && (!item.repeatType || item.repeatType === 'once')) {
-            try {
-              await Notifications.cancelScheduledNotificationAsync(item.notificationId);
-            } catch (e) {}
+          if (nextCompleted && (!item.repeatType || item.repeatType === 'once')) {
+            await cancelTaskNotifications(item);
           }
           return { ...item, completed: nextCompleted };
         }
@@ -420,8 +811,7 @@ export default function App() {
   const toggleTaskExpand = (id) => {
     setExpandedTaskIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
-
-  const confirmDeleteTask = (item) => {
+    const confirmDeleteTask = (item) => {
     Alert.alert('Удалить задачу?', `Вы уверены, что хотите удалить «${item.text}»?`, [
       { text: 'Отмена', style: 'cancel' },
       {
@@ -438,11 +828,7 @@ export default function App() {
                 style: 'destructive',
                 onPress: async () => {
                   if (editingId === item.id) resetForm();
-                  if (item.notificationId) {
-                    try {
-                      await Notifications.cancelScheduledNotificationAsync(item.notificationId);
-                    } catch (e) {}
-                  }
+                  await cancelTaskNotifications(item);
                   setTasks((prev) => prev.filter((t) => t.id !== item.id));
                 },
               },
@@ -464,10 +850,8 @@ export default function App() {
         style: 'destructive',
         onPress: async () => {
           for (const item of tasks) {
-            if (item.completed && item.notificationId) {
-              try {
-                await Notifications.cancelScheduledNotificationAsync(item.notificationId);
-              } catch (e) {}
+            if (item.completed) {
+              await cancelTaskNotifications(item);
             }
           }
           setTasks((prev) => prev.filter((t) => !t.completed));
@@ -505,21 +889,12 @@ export default function App() {
 
       if (sortBy === 'alarm') {
         const now = Date.now();
-        const aHasAlarm =
-          a.hasTime !== undefined
-            ? a.hasTime
-            : Boolean(a.notificationId || (a.reminderText && a.reminderText.includes(':')));
-        const bHasAlarm =
-          b.hasTime !== undefined
-            ? b.hasTime
-            : Boolean(b.notificationId || (b.reminderText && b.reminderText.includes(':')));
-
         const aNext =
-          aHasAlarm && typeof a.reminderTimestamp === 'number'
+          typeof a.reminderTimestamp === 'number'
             ? computeNextAlarmTimestamp(a.reminderTimestamp, a.repeatType, now)
             : Number.MAX_SAFE_INTEGER;
         const bNext =
-          bHasAlarm && typeof b.reminderTimestamp === 'number'
+          typeof b.reminderTimestamp === 'number'
             ? computeNextAlarmTimestamp(b.reminderTimestamp, b.repeatType, now)
             : Number.MAX_SAFE_INTEGER;
 
@@ -530,7 +905,8 @@ export default function App() {
       const bCreated = typeof b.createdAt === 'number' ? b.createdAt : Number(b.id) || 0;
       return bCreated - aCreated;
     });
-      const theme = darkMode ? darkStyles : lightStyles;
+
+  const theme = darkMode ? darkStyles : lightStyles;
 
   const renderTaskItem = ({ item }) => {
     const isExpanded = Boolean(expandedTaskIds[item.id]);
@@ -579,8 +955,7 @@ export default function App() {
       </View>
     );
   };
-
-  return (
+    return (
     <SafeAreaProvider>
       <SafeAreaView style={[styles.container, theme.bg]} edges={['top', 'bottom']}>
         <StatusBar
@@ -719,7 +1094,229 @@ export default function App() {
                 ))}
               </ScrollView>
             </View>
-              sectionTab: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
+                        <FlatList
+              data={filteredTasks}
+              keyExtractor={(item) => item.id}
+              renderItem={renderTaskItem}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={[styles.list, { paddingBottom: keyboardHeight > 0 ? keyboardHeight + 140 : 90 }]}
+              ListEmptyComponent={
+                <Text style={[styles.emptyText, theme.subText]}>
+                  {searchQuery.trim() ? 'Ничего не найдено' : 'В этом разделе задач нет'}
+                </Text>
+              }
+            />
+
+            {showPicker && (
+              <DateTimePicker
+                value={date}
+                mode={pickerMode}
+                is24Hour={true}
+                display="default"
+                onChange={onDateTimeChange}
+              />
+            )}
+
+            <View style={[styles.bottomSection, theme.bg, keyboardHeight > 0 && { paddingBottom: keyboardHeight + 12 }]}>
+              {editingId && (
+                <View style={styles.editingBanner}>
+                  <Text style={styles.editingBannerText}>✏️ Редактирование задачи</Text>
+                  <TouchableOpacity onPress={resetForm}>
+                    <Text style={styles.cancelLinkText}>Отмена</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {(editingId || task.length > 0 || showTaskNoteInput) && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.assignCatRow}>
+                  <TouchableOpacity
+                    style={[styles.miniCatChip, theme.chip, taskCategoryId === null && styles.miniCatChipActive]}
+                    onPress={() => setTaskCategoryId(null)}
+                  >
+                    <Text style={[styles.miniCatText, theme.text, taskCategoryId === null && styles.miniCatTextActive]}>
+                      Без категории
+                    </Text>
+                  </TouchableOpacity>
+                  {categories.map((cat) => (
+                    <TouchableOpacity
+                      key={cat.id}
+                      style={[styles.miniCatChip, theme.chip, taskCategoryId === cat.id && styles.miniCatChipActive]}
+                      onPress={() => setTaskCategoryId(cat.id)}
+                    >
+                      <Text style={[styles.miniCatText, theme.text, taskCategoryId === cat.id && styles.miniCatTextActive]}>
+                        {cat.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+
+              {hasReminder && (
+                <View style={[styles.repeatPanel, theme.card]}>
+                  <View style={styles.repeatHeader}>
+                    <Text style={styles.repeatInfoText}>
+                      {includeTime ? '⏰' : '📅'} {formatReminderLabel(date, repeatType, includeTime)}
+                    </Text>
+                    <TouchableOpacity onPress={() => { setHasReminder(false); setIncludeTime(true); setRepeatType('once'); }}>
+                      <Text style={styles.cancelLinkText}>Убрать</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.timeToggleRow}>
+                    <TouchableOpacity
+                      style={[styles.timeModeChip, theme.chip, !includeTime && styles.repeatChipActive]}
+                      onPress={() => setIncludeTime(false)}
+                    >
+                      <Text style={[styles.repeatChipText, theme.text, !includeTime && styles.repeatChipTextActive]}>
+                        📅 Только день (09:00)
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.timeModeChip, theme.chip, includeTime && styles.repeatChipActive]}
+                      onPress={() => {
+                        setIncludeTime(true);
+                        openTimePickerOnly();
+                      }}
+                    >
+                      <Text style={[styles.repeatChipText, theme.text, includeTime && styles.repeatChipTextActive]}>
+                        ⏰ Указать время
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.repeatOptionsRow}>
+                    {REPEAT_OPTIONS.map((opt) => (
+                      <TouchableOpacity
+                        key={opt.id}
+                        style={[styles.repeatChip, theme.chip, repeatType === opt.id && styles.repeatChipActive]}
+                        onPress={() => setRepeatType(opt.id)}
+                      >
+                        <Text style={[styles.repeatChipText, theme.text, repeatType === opt.id && styles.repeatChipTextActive]}>
+                          {opt.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {showTaskNoteInput && (
+                <TextInput
+                  style={[styles.taskNoteInput, theme.card, theme.text]}
+                  placeholder="Заметка или описание к задаче..."
+                  placeholderTextColor="#888"
+                  value={taskNote}
+                  onChangeText={setTaskNote}
+                  multiline
+                />
+              )}
+
+              <View style={styles.inputWrapper}>
+                <TextInput
+                  style={[styles.input, theme.card, theme.text]}
+                  placeholder="Что нужно сделать?"
+                  placeholderTextColor="#888"
+                  value={task}
+                  onChangeText={setTask}
+                  onSubmitEditing={handleSaveTask}
+                />
+
+                <TouchableOpacity
+                  style={[styles.actionCircleBtn, theme.chip, (showTaskNoteInput || taskNote.length > 0) && styles.noteBtnActive]}
+                  onPress={() => setShowTaskNoteInput(!showTaskNoteInput)}
+                >
+                  <Text style={styles.circleBtnIcon}>📝</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.actionCircleBtn, theme.chip, isImportant && styles.fireBtnActive]}
+                  onPress={() => setIsImportant(!isImportant)}
+                >
+                  <Text style={styles.circleBtnIcon}>🔥</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.actionCircleBtn, theme.chip, hasReminder && styles.bellBtnActive]}
+                  onPress={openDateTimePicker}
+                >
+                  <Text style={styles.circleBtnIcon}>⏰</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.addBtn, isSavingTask && { opacity: 0.6 }]}
+                  disabled={isSavingTask}
+                  onPress={handleSaveTask}
+                >
+                  <Text style={styles.addBtnText}>{editingId ? '✓' : '+'}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </>
+        ) : (
+          <NotesSection notes={notes} setNotes={setNotes} theme={theme} />
+        )}
+
+        <Modal visible={catModalVisible} transparent animationType="fade" onRequestClose={() => setCatModalVisible(false)}>
+          <View style={styles.catModalOverlay}>
+            <View style={[styles.catModalBox, theme.card]}>
+              <Text style={[styles.catModalTitle, theme.text]}>
+                {editingCatId ? 'Редактировать категорию' : 'Новая категория'}
+              </Text>
+              <TextInput
+                style={[styles.catModalInput, theme.bg, theme.text]}
+                placeholder="Название категории..."
+                placeholderTextColor="#888"
+                value={catInputName}
+                onChangeText={setCatInputName}
+                autoFocus
+              />
+              <View style={styles.catModalButtons}>
+                {editingCatId && (
+                  <TouchableOpacity style={styles.catDeleteBtn} onPress={() => handleDeleteCategory(editingCatId)}>
+                    <Text style={styles.cancelLinkText}>Удалить</Text>
+                  </TouchableOpacity>
+                )}
+                <View style={{ flexDirection: 'row', gap: 14, marginLeft: 'auto' }}>
+                  <TouchableOpacity onPress={() => setCatModalVisible(false)}>
+                    <Text style={[styles.catCancelText, theme.subText]}>Отмена</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={handleSaveCategory}>
+                    <Text style={styles.catSaveText}>Сохранить</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      </SafeAreaView>
+    </SafeAreaProvider>
+  );
+}
+const lightStyles = StyleSheet.create({
+  bg: { backgroundColor: '#F4F6F9' },
+  card: { backgroundColor: '#FFFFFF' },
+  text: { color: '#1A1A1A' },
+  subText: { color: '#666666' },
+  chip: { backgroundColor: '#E1E8F0' },
+});
+
+const darkStyles = StyleSheet.create({
+  bg: { backgroundColor: '#121417' },
+  card: { backgroundColor: '#1E2229' },
+  text: { color: '#F1F3F5' },
+  subText: { color: '#9BA1A6' },
+  chip: { backgroundColor: '#2B303B' },
+});
+
+const styles = StyleSheet.create({
+  container: { flex: 1, paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 12 : 0 },
+  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, marginTop: 8 },
+  header: { fontSize: 28, fontWeight: 'bold' },
+  counter: { fontSize: 14, marginTop: 2 },
+  themeBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', elevation: 2 },
+  themeBtnText: { fontSize: 18 },
+  sectionSwitcher: { flexDirection: 'row', marginHorizontal: 20, marginTop: 12, borderRadius: 14, padding: 4 },
+  sectionTab: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
   sectionTabActive: { backgroundColor: '#4A90E2' },
   sectionTabText: { fontSize: 14, fontWeight: '600' },
   sectionTabTextActive: { color: '#FFFFFF' },
@@ -804,167 +1401,3 @@ export default function App() {
   catCancelText: { fontSize: 15, fontWeight: '600', paddingVertical: 6 },
   catSaveText: { fontSize: 15, fontWeight: '700', color: '#4A90E2', paddingVertical: 6 },
 });
-import React, { useState, useEffect, useRef } from 'react';
-import {
-  StyleSheet,
-  Text,
-  View,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  Alert,
-  StatusBar,
-  Modal,
-  ScrollView,
-  Platform,
-  Image,
-  Keyboard,
-  Animated,
-  Dimensions,
-  AppState,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
-import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system';
-import DateTimePicker from '@react-native-community/datetimepicker';
-import * as Notifications from 'expo-notifications';
-
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-const ALARM_CHANNEL_ID = 'todo-alarms-v2';
-const NOTE_SORT_KEY = '@my_todo_note_sort_v1';
-
-const NOTE_SORT_OPTIONS = [
-  { id: 'created', label: 'По созданию' },
-  { id: 'alpha', label: 'По алфавиту' },
-  { id: 'assigned', label: 'По дате назначения' },
-  { id: 'alarm', label: 'По уведомлению' },
-];
-
-function ZoomableImageOverlay({ uri, onClose }) {
-  const scale = useRef(new Animated.Value(1)).current;
-  const translateX = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(0)).current;
-
-  const currentScale = useRef(1);
-  const currentTranslate = useRef({ x: 0, y: 0 });
-  const initialDistance = useRef(null);
-  const initialScale = useRef(1);
-  const lastTouch = useRef(null);
-  const isPinching = useRef(false);
-
-  useEffect(() => {
-    currentScale.current = 1;
-    currentTranslate.current = { x: 0, y: 0 };
-    initialDistance.current = null;
-    lastTouch.current = null;
-    isPinching.current = false;
-    scale.setValue(1);
-    translateX.setValue(0);
-    translateY.setValue(0);
-  }, [uri]);
-
-  if (!uri) return null;
-
-  const getDistance = (touches) => {
-    const dx = touches[0].pageX - touches[1].pageX;
-    const dy = touches[0].pageY - touches[1].pageY;
-    return Math.sqrt(dx * dx + dy * dy);
-  };
-    const handleTouchStart = (evt) => {
-    const touches = evt.nativeEvent.touches;
-    if (touches.length >= 2) {
-      isPinching.current = true;
-      initialDistance.current = getDistance(touches);
-      initialScale.current = currentScale.current;
-      lastTouch.current = null;
-    } else if (touches.length === 1) {
-      isPinching.current = false;
-      lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
-    }
-  };
-
-  const handleTouchMove = (evt) => {
-    const touches = evt.nativeEvent.touches;
-    if (touches.length >= 2) {
-      if (!initialDistance.current) {
-        initialDistance.current = getDistance(touches);
-        initialScale.current = currentScale.current;
-      }
-      isPinching.current = true;
-      const dist = getDistance(touches);
-      const nextScale = Math.min(
-        Math.max((dist / initialDistance.current) * initialScale.current, 1),
-        5
-      );
-      currentScale.current = nextScale;
-      scale.setValue(nextScale);
-    } else if (touches.length === 1 && !isPinching.current && currentScale.current > 1) {
-      if (!lastTouch.current) {
-        lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
-        return;
-      }
-      const dx = touches[0].pageX - lastTouch.current.x;
-      const dy = touches[0].pageY - lastTouch.current.y;
-      lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
-      currentTranslate.current.x += dx;
-      currentTranslate.current.y += dy;
-      translateX.setValue(currentTranslate.current.x);
-      translateY.setValue(currentTranslate.current.y);
-    }
-  };
-
-  const handleTouchEnd = (evt) => {
-    const touches = evt.nativeEvent.touches;
-    if (touches.length === 0) {
-      initialDistance.current = null;
-      lastTouch.current = null;
-      isPinching.current = false;
-
-      if (currentScale.current <= 1.05) {
-        currentScale.current = 1;
-        currentTranslate.current = { x: 0, y: 0 };
-        Animated.parallel([
-          Animated.spring(scale, { toValue: 1, useNativeDriver: true }),
-          Animated.spring(translateX, { toValue: 0, useNativeDriver: true }),
-          Animated.spring(translateY, { toValue: 0, useNativeDriver: true }),
-        ]).start();
-      }
-    } else if (touches.length === 1) {
-      initialDistance.current = null;
-      lastTouch.current = { x: touches[0].pageX, y: touches[0].pageY };
-    }
-  };
-
-  return (
-    <View style={styles.zoomOverlay}>
-      <TouchableOpacity style={styles.zoomCloseBtn} onPress={onClose}>
-        <Text style={styles.zoomCloseText}>✕ Закрыть</Text>
-      </TouchableOpacity>
-      <View
-        style={styles.zoomCanvas}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-      >
-        <Animated.Image
-          source={{ uri }}
-          resizeMode="contain"
-          style={[
-            styles.zoomFullImage,
-            {
-              transform: [
-                { translateX },
-                { translateY },
-                { scale },
-              ],
-            },
-          ]}
-        />
-      </View>
-      <Text style={styles.zoomHintText}>Сведите или разведите пальцы для масштаба</Text>
-    </View>
-  );
-}
