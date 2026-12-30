@@ -282,7 +282,7 @@ export default function App() {
         await Notifications.setNotificationChannelAsync(ALARM_CHANNEL_ID, {
           name: 'Будильники и напоминания',
           importance: Notifications.AndroidImportance.MAX,
-          vibrationPattern:,
+          vibrationPattern: [0, 250, 250, 250],
           enableVibrate: true,
           enableLights: true,
           lightColor: '#4A90E2',
